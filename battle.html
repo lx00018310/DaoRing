@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DaoRing · 浮空道法斗法</title>
+    <title>DaoRing · 五重进阶十二关</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet" />
@@ -11,71 +11,66 @@
   </head>
   <body>
     <div id="stage">
-      <!-- 主舞台：演武巨殿 + 缥缈云雾 + 远景魔修 + 灵丝连结与水墨顿帧 -->
-      <canvas id="cv" width="1600" height="900" aria-label="仙侠斗法舞台"></canvas>
-      <div id="ink-vignette" aria-hidden="true"></div>
+      <canvas id="cv" width="1600" height="900" aria-label="青竹星轨十二关斗法舞台"></canvas>
 
-      <!-- 左上：境界、真气与道韵灵库 -->
-      <div id="hud-l" class="hud">
-        <div class="realm-row">
-          <span class="badge-label">境界</span>
-          <b id="realm-txt">炼气期 · 初期</b>
-          <span id="combo-cap" class="cap-tag">最多连 3 式</span>
+      <div class="hud-top">
+        <div class="panel left-panel">
+          <div class="title-row">
+            <span class="title" id="stage-title">第 1 关 · 炼气 · 一环开脉</span>
+            <span id="core-badge" class="core-badge">炼气初开</span>
+          </div>
+          <div class="qi-row">
+            <span class="qi-lab">真气</span>
+            <div class="bar"><i id="qi-fill"></i></div>
+            <b id="qi-txt">100/100</b>
+            <span class="cost-chip" id="cost-txt">耗气 12</span>
+          </div>
+          <div class="tool-row">
+            <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
+            <button type="button" class="cam-btn" id="btn-fuse" disabled>✦ 三合一生阶</button>
+            <select id="jump-stage" class="stage-select" title="快速切关测试各境界核心">
+              <option value="0">跳关预览：1关 炼气 (1环)</option>
+              <option value="1">2关 筑基 (2环)</option>
+              <option value="2">3关 筑基圆满 (3环)</option>
+              <option value="3">4关 金丹初结 (金丹+1环)</option>
+              <option value="4">5关 金丹中成 (金丹+2环)</option>
+              <option value="5">6关 金丹圆满 (金丹+3环)</option>
+              <option value="6">7关 元婴初生 (元婴+1环)</option>
+              <option value="7">8关 元婴出窍 (元婴+2环)</option>
+              <option value="8">9关 元婴圆满 (元婴+3环)</option>
+              <option value="9">10关 化神初悟 (神念+1环)</option>
+              <option value="10">11关 化神通天 (神念+2环)</option>
+              <option value="11">12关 化神问仙 (神念+3环)</option>
+            </select>
+            <button type="button" class="cam-btn" id="btn-mute">🔊 音效</button>
+            <button type="button" class="cam-btn" id="btn-reset">重修</button>
+          </div>
         </div>
-        <div class="qi-row">
-          <span class="lab">真气</span>
-          <div class="bar"><i id="qi-fill"></i></div>
-          <b id="qi-txt">100/100</b>
+
+        <div class="panel score-panel">
+          <div class="foe-head">
+            <span id="foe-name">血魂宗 · 外门弟子</span>
+            <span class="th-pill" id="th-txt">破障 55</span>
+          </div>
+          <div class="bar red"><i id="foe-fill"></i></div>
+          <div class="score-row">
+            <span class="pill">基础气 <b id="calc-base">10</b></span>
+            <span class="pill gold">倍率 <b id="calc-mult">×1.00</b></span>
+            <span id="total-qi">0</span>
+          </div>
+          <div class="sub-tip" id="window-tip">当前 1 环（9 个道韵位）· 通关 12 关即成仙</div>
         </div>
-        <div class="deck-sub" id="deck-txt">道韵灵库 15 枚 · 待抽 9 · 弃 0</div>
       </div>
 
-      <!-- 右上：对手与护体魔光 -->
-      <div id="hud-r" class="hud">
-        <div class="foe-name" id="foe-txt">血煞老魔</div>
-        <div class="bar red"><i id="foe-fill"></i></div>
-        <div class="sub" id="th-txt">护体魔光 110 · 单次连招 ≥ 110 破障</div>
-      </div>
-
-      <!-- 顶部工具栏 -->
-      <nav id="tools" aria-label="工具">
-        <a class="tool" href="index.html" title="旧版炼气阵盘教学关" aria-label="旧版阵盘教学关">阵</a>
-        <button type="button" class="tool" id="btn-book" title="道法图谱与连招共鸣" aria-label="道法图谱">鉴</button>
-        <button type="button" class="tool" id="btn-deck" title="查看道韵灵库" aria-label="道韵灵库">库</button>
-        <button type="button" class="tool" id="btn-mute" title="声音开关" aria-label="声音开关" aria-pressed="false">音</button>
-        <button type="button" class="tool" id="btn-reset" title="重修一世" aria-label="重新开始">重</button>
-      </nav>
-
-      <!-- 主角身前半空：无边框浮空道法交互层（与 Canvas 意象一一对齐） -->
-      <div id="art-layer" aria-label="身前悬空道法"></div>
-
-      <!-- 神识悬停说明 -->
-      <div id="hint" role="status">点击身前悬空道法排布连招顺位，再点「御法出击」一气呵成破障。</div>
+      <div id="hint" role="status">点击下方道韵布入星轨（空位默认可传导），点右侧「周天」破障过关！</div>
       <div id="toast" aria-live="polite"></div>
 
-      <!-- 底部缥缈操控坞：左-本回合所汲道韵 / 中-连招推演 / 右-御法出击 -->
       <div id="dock">
-        <div id="drawn-box">
-          <div class="dock-kicker">本回合所汲道韵 · 自动凝法</div>
-          <div id="drawn-rhymes"></div>
-        </div>
-
-        <div id="combo-panel">
-          <div id="combo-seq" class="combo-seq">尚未起势 · 请依次点击身前道法连招</div>
-          <div id="combo-res" class="combo-res"></div>
-          <div id="combo-est" class="combo-est"></div>
-        </div>
-
-        <div id="cast-actions">
-          <button type="button" id="btn-clear" class="ghost-btn" hidden>重排</button>
-          <button type="button" id="btn-cast" class="cast-orb" disabled>
-            <span class="cast-title">御法</span>
-            <small id="cast-cost">免耗</small>
-          </button>
-        </div>
+        <div id="hand"></div>
+        <button type="button" id="btn-run" class="run-orb">周天</button>
       </div>
 
-      <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
+            <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
       <div id="cutin" hidden aria-hidden="true">
         <div class="cutin-band">
           <img id="cutin-img" src="" alt="" draggable="false" />
@@ -88,7 +83,7 @@
         </div>
       </div>
 
-      <!-- 洞府休整 / 图谱 / 灵库 / 终局弹窗层 -->
+      <!-- 过关择韵 / 成仙 / 陨落弹窗 -->
       <div id="modal" hidden></div>
     </div>
     <script type="module" src="/src/battle/main.ts"></script>
