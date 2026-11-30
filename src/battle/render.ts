@@ -5,7 +5,8 @@ import type { DaoRhyme } from '../types';
 import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVisual';
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
-import { currentRule, getBattleState, getSlotPaths, slotKey, type Pt } from './state';
+import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
+import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, type Pt } from './state';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 
@@ -78,6 +79,8 @@ interface AscendBeam {
 let ctx: CanvasRenderingContext2D | null = null;
 const bgImg = new Image();
 bgImg.src = 'assets/battle/bg_martial_plaza_ots.webp';
+const heroImg = new Image();
+heroImg.src = 'assets/battle/hero_cultivator.webp';
 
 function loadImg(src: string): HTMLImageElement {
   const i = new Image();
@@ -99,6 +102,15 @@ let corePulse = 0;
 let time = 0;
 let foeHit = 0;
 let shake = 0;
+let heroCastGlow = 0;
+let heroCastTier: 0 | 1 | 2 | 3 = 0;
+let screenFlash = 0;
+let slowmoTimer = 0;
+let slowmoFactor = 1.0;
+
+export function getEffectiveDt(dt: number): number {
+  return slowmoTimer > 0 ? dt * slowmoFactor : dt;
+}
 
 const callouts: FloatCallout[] = [];
 const volleys: SwordVolley[] = [];
@@ -233,7 +245,7 @@ function extractNumericOnly(raw: string): string | null {
   return null;
 }
 
-export function handleBeatVisual(beat: Beat): void {
+export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (configId: string) => void): void {
   const rule = currentRule();
   const key = slotKey(beat.at.ring, beat.at.slot);
   const isLocked = beat.at.ring < rule.lockedRings;
@@ -277,17 +289,33 @@ export function handleBeatVisual(beat: Beat): void {
     callouts.push({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
   } else if (beat.kind === 'release') {
     const isSword = (beat.releaseName ?? '').includes('剑');
+    const streak = bctx?.releaseStreak ?? 1;
+    const rt = resolveReleaseTier(streak);
+    heroCastGlow = 1.0;
+    heroCastTier = rt.tier;
+
     const qiText = beat.qi ? `+${formatQi(beat.qi)}` : extractNumericOnly(beat.text) ?? '';
-    callouts.push({ x: p.x, y: p.y - 54, vy: 64, text: isSword ? '万剑!' : '灵爆!', color: isSword ? '#84ffe8' : '#ff9a68', size: 34, style: isSword ? 'sword' : 'burst', life: 1.05, max: 1.05 });
-    if (qiText) callouts.push({ x: p.x, y: p.y - 24, vy: 50, text: qiText, color: '#ffe89a', size: 30, style: 'num', life: 1.05, max: 1.05 });
+    const titleSize = Math.round(34 + (rt.tier - 1) * 6);
+    callouts.push({ x: p.x, y: p.y - 54, vy: 64, text: isSword ? '万剑!' : '灵爆!', color: rt.tier >= 2 ? '#ffe694' : isSword ? '#84ffe8' : '#ff9a68', size: titleSize, style: isSword ? 'sword' : 'burst', life: 1.05, max: 1.05 });
+    if (qiText) callouts.push({ x: p.x, y: p.y - 24, vy: 50, text: qiText, color: '#ffe89a', size: Math.round(30 + (rt.tier - 1) * 4), style: 'num', life: 1.05, max: 1.05 });
+
+    if (rt.triggerCutIn) {
+      screenFlash = 0.78;
+      slowmoFactor = rt.slowmoFactor;
+      slowmoTimer = 0.45;
+      sfx.win();
+      onHeroCutIn?.(bctx?.configId ?? (isSword ? 'dao_sword' : 'dao_burst'));
+    } else if (rt.tier === 2) {
+      sfx.chime(5);
+    }
 
     if (isSword) {
       sfx.sword();
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < rt.volleyCount; i++) {
         const side = i % 2 === 0 ? -1 : 1;
-        const arcSpread = (160 + i * 38) * side;
+        const arcSpread = (145 + (i % 6) * 34) * side;
         volleys.push({
-          x0: p.x + (Math.random() - 0.5) * 32,
+          x0: p.x + (Math.random() - 0.5) * 36,
           y0: p.y - 22,
           cx1: p.x + arcSpread * 0.75,
           cy1: p.y - 140 - Math.random() * 90,
@@ -295,39 +323,44 @@ export function handleBeatVisual(beat: Beat): void {
           cy2: FOE_POS.y - 80 + (Math.random() - 0.5) * 90,
           x1: FOE_POS.x + (Math.random() - 0.5) * 44,
           y1: FOE_POS.y + (Math.random() - 0.5) * 44,
-          t: -i * 0.03,
+          t: -i * 0.025,
           dur: 0.36,
           kind: 'sword',
-          rgb: i % 3 === 0 ? '255,226,132' : '110,255,232',
+          rgb: rt.tier >= 2 ? rt.colorRgb : i % 3 === 0 ? '255,226,132' : rt.colorRgb,
           trail: [],
         });
       }
     } else {
       sfx.thunder();
-      volleys.push({
-        x0: p.x,
-        y0: p.y - 22,
-        cx1: (p.x + FOE_POS.x) * 0.5 - 80,
-        cy1: p.y - 210,
-        cx2: FOE_POS.x + 60,
-        cy2: FOE_POS.y - 140,
-        x1: FOE_POS.x,
-        y1: FOE_POS.y,
-        t: 0,
-        dur: 0.32,
-        kind: 'burst',
-        rgb: '255,154,84',
-        trail: [],
-      });
-      bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 60, 20, FOE_POS.x, FOE_POS.y + 30, '255,204,104'));
+      const burstCount = rt.tier === 3 ? 3 : rt.tier === 2 ? 2 : 1;
+      for (let i = 0; i < burstCount; i++) {
+        volleys.push({
+          x0: p.x + (i - 1) * 18,
+          y0: p.y - 22,
+          cx1: (p.x + FOE_POS.x) * 0.5 - 80 + i * 50,
+          cy1: p.y - 210,
+          cx2: FOE_POS.x + 60 - i * 40,
+          cy2: FOE_POS.y - 140,
+          x1: FOE_POS.x,
+          y1: FOE_POS.y,
+          t: -i * 0.05,
+          dur: 0.32,
+          kind: 'burst',
+          rgb: rt.tier >= 2 ? rt.colorRgb : '255,154,84',
+          trail: [],
+        });
+        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 70, 20, FOE_POS.x, FOE_POS.y + 30, rt.colorRgb));
+      }
     }
 
     if (beat.qi) {
       foeHit = 1.0;
-      shake = Math.max(shake, beat.qi >= 200 ? 12 : 6);
+      const baseShake = beat.qi >= 200 ? 10 : 6;
+      shake = Math.max(shake, baseShake * rt.shakeMultiplier);
     }
   } else {
     sfx.chime(1);
+    const scale = resolveNonReleaseScale(bctx?.triggerCount ?? 1);
     const num = extractNumericOnly(beat.text);
     if (num) {
       callouts.push({
@@ -335,8 +368,8 @@ export function handleBeatVisual(beat: Beat): void {
         y: p.y - 40,
         vy: 54,
         text: num,
-        color: num.startsWith('×') ? '#ffe284' : '#84ffe8',
-        size: 25,
+        color: scale >= 1.3 ? '#ffe878' : num.startsWith('×') ? '#ffe284' : '#84ffe8',
+        size: Math.round(25 * scale),
         style: 'num',
         life: 0.85,
         max: 0.85,
@@ -350,6 +383,9 @@ export function updateVisuals(dt: number): void {
   if (foeHit > 0) foeHit = Math.max(0, foeHit - dt * 3.8);
   if (shake > 0) shake = Math.max(0, shake - dt * 36);
   if (corePulse > 0) corePulse = Math.max(0, corePulse - dt * 2.8);
+  if (heroCastGlow > 0) heroCastGlow = Math.max(0, heroCastGlow - dt * 2.6);
+  if (screenFlash > 0) screenFlash = Math.max(0, screenFlash - dt * 3.0);
+  if (slowmoTimer > 0) slowmoTimer = Math.max(0, slowmoTimer - dt);
 
   for (const [key, v] of nodeFlash) {
     const nv = v - dt * 3.0;
@@ -809,6 +845,22 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
   c.font = '700 11px "Noto Serif SC", serif';
   c.fillStyle = dimmed ? '#7e9698' : hex;
   c.fillText(`${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
+  if (st.playback) {
+    const sc = st.playback.slotCombo.get(key);
+    if (sc && sc.count >= 2 && st.playback.clock - sc.lastClock < 3.25) {
+      c.fillStyle = '#ff6b44';
+      c.beginPath();
+      c.arc(20, cy - 16, 11, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#ffe8a3';
+      c.lineWidth = 1.5;
+      c.stroke();
+      c.font = '900 11px "Noto Serif SC", serif';
+      c.fillStyle = '#ffffff';
+      c.textBaseline = 'middle';
+      c.fillText(`×${sc.count}`, 20, cy - 15.5);
+    }
+  }
   c.restore();
   c.restore();
 }
@@ -1057,7 +1109,36 @@ export function render(): void {
     c.restore();
   }
 
+  // 独立主角图层（带轻微呼吸缩放与连携出招发光/泛白反馈）
+  if (heroImg.complete && heroImg.naturalWidth > 0) {
+    const breath = 1 + Math.sin(time * 1.6) * 0.006;
+    const hw = 430 * breath;
+    const hh = (heroImg.naturalHeight / heroImg.naturalWidth) * hw;
+    const hx = 248;
+    const hy = 695;
+    c.save();
+    if (heroCastGlow > 0.05) {
+      const glowRgb = heroCastTier >= 2 ? '255,222,126' : '112,252,226';
+      const hg = c.createRadialGradient(hx + 35, hy - 70, 20, hx + 35, hy - 70, 195);
+      hg.addColorStop(0, `rgba(${glowRgb}, ${(heroCastGlow * 0.55).toFixed(2)})`);
+      hg.addColorStop(1, `rgba(${glowRgb}, 0)`);
+      c.fillStyle = hg;
+      c.beginPath();
+      c.arc(hx + 35, hy - 70, 195, 0, Math.PI * 2);
+      c.fill();
+      if (heroCastTier === 3) {
+        c.filter = `brightness(${(1 + heroCastGlow * 1.15).toFixed(2)})`;
+      }
+    }
+    c.drawImage(heroImg, hx - hw * 0.5, hy - hh * 0.55, hw, hh);
+    c.restore();
+  }
+
   drawCallouts(c);
+  if (screenFlash > 0.02) {
+    c.fillStyle = `rgba(255, 252, 240, ${(screenFlash * 0.38).toFixed(3)})`;
+    c.fillRect(0, 0, STAGE_W, STAGE_H);
+  }
   for (const m of motes) {
     const a = 0.22 + 0.35 * Math.sin(time * 2 + m.p);
     c.fillStyle = `rgba(${m.rgb},${a.toFixed(3)})`;

@@ -6,7 +6,11 @@ import { BOARD } from '../config';
 import { ROMAN } from './daoVisual';
 import {
   animateTotalCultivation,
+  finishComboCounter,
   openEndModal,
+  playHeroCutIn,
+  resetComboCounter,
+  updateComboCounter,
   openRewardModal,
   openTalentModal,
   resetDisplayedCultivation,
@@ -23,6 +27,7 @@ import {
   STAGE_H,
   STAGE_W,
   clearVisualEffects,
+  getEffectiveDt,
   handleBeatVisual,
   initRenderer,
   render,
@@ -62,6 +67,7 @@ function startNewRun(): void {
   startNewRunState();
   clearVisualEffects();
   resetDisplayedCultivation();
+  resetComboCounter();
   $('modal').hidden = true;
   jumpSelect.value = '0';
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
@@ -76,6 +82,7 @@ function onRunClick(): void {
   renderHand();
   setZoom(false, updateZoomButtonLabel);
   clearVisualEffects();
+  resetComboCounter();
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   setHint('周天极速运转中：未触发道韵暗态，命中瞬间高亮点爆！');
   sfx.chime(2);
@@ -104,6 +111,7 @@ jumpSelect.addEventListener('change', () => {
   const rule = jumpToStageState(Number(jumpSelect.value));
   clearVisualEffects();
   resetDisplayedCultivation();
+  resetComboCounter();
   $('modal').hidden = true;
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
@@ -119,17 +127,23 @@ $('btn-close-ledger').addEventListener('click', toggleLedgerDrawer);
 $('btn-reset').addEventListener('click', startNewRun);
 
 startNewRun();
+let lastReleaseStreak = 0;
 let last = performance.now();
 function loop(now: number): void {
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
   last = now;
+  const effDt = getEffectiveDt(dt);
   stepCamera(dt);
-  tickPlayback(dt, {
+  tickPlayback(effDt, {
     onEmptyConduit: sparkEmptyConduit,
-    onBeat: handleBeatVisual,
+    onBeat: (beat, bctx) => {
+      handleBeatVisual(beat, bctx, playHeroCutIn);
+      if (beat.kind === 'release') { lastReleaseStreak = bctx.releaseStreak; updateComboCounter(bctx.releaseStreak); }
+    },
     onHudUpdate: updateHud,
     onCultivationChanged: animateTotalCultivation,
     onPlaybackComplete: (finalQi, outcome) => {
+      finishComboCounter(lastReleaseStreak); lastReleaseStreak = 0;
       if (outcome === 'ASCENDED') {
         sfx.win();
         openEndModal(true, startNewRun);

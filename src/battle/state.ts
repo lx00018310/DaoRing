@@ -45,6 +45,9 @@ export interface Playback {
   holdTimer: number;
   trails: Map<string, Pt[]>;
   triggeredNodes: Set<string>;
+  triggerCounts: Map<string, number>;
+  releaseStreak: number;
+  slotCombo: Map<string, { count: number; lastClock: number }>;
 }
 
 export interface PathLink {
@@ -425,13 +428,22 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     holdTimer: 0,
     trails: new Map(),
     triggeredNodes: new Set(),
+    triggerCounts: new Map(),
+    releaseStreak: 0,
+    slotCombo: new Map(),
   };
   return playback;
 }
 
+export interface BeatContext {
+  configId: string;
+  triggerCount: number;
+  releaseStreak: number;
+}
+
 export interface PlaybackTickCallbacks {
   onEmptyConduit: (ring: number, slot: number) => void;
-  onBeat: (beat: Beat) => void;
+  onBeat: (beat: Beat, ctx: BeatContext) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
   onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
   onPlaybackComplete: (totalQi: number, outcome: 'ASCENDED' | 'REWARD' | 'COUNTER') => void;
@@ -458,12 +470,22 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
 
     while (playback.beatIdx < tl.beats.length && tl.beats[playback.beatIdx].t <= playback.clock) {
       const beat = tl.beats[playback.beatIdx];
-      playback.triggeredNodes.add(slotKey(beat.at.ring, beat.at.slot));
-      if (beat.kind === 'release' && beat.qi) {
-        playback.shownQi += beat.qi;
+      const key = slotKey(beat.at.ring, beat.at.slot);
+      playback.triggeredNodes.add(key);
+      const node = board[beat.at.ring]?.slots[beat.at.slot];
+      const configId = node?.configId ?? (beat.releaseName?.includes('剑') ? 'dao_sword' : 'dao_burst');
+      const nextCount = (playback.triggerCounts.get(configId) ?? 0) + 1;
+      playback.triggerCounts.set(configId, nextCount);
+      const prevSlot = playback.slotCombo.get(key);
+      const slotCount = prevSlot && playback.clock - prevSlot.lastClock < 3.25 ? prevSlot.count + 1 : 1;
+      playback.slotCombo.set(key, { count: slotCount, lastClock: playback.clock });
+
+      if (beat.kind === 'release') {
+        playback.releaseStreak += 1;
+        if (beat.qi) playback.shownQi += beat.qi;
       }
       recordLedgerEntry(beat);
-      cb.onBeat(beat);
+      cb.onBeat(beat, { configId, triggerCount: nextCount, releaseStreak: playback.releaseStreak });
       const track = tl.pulses.find((p) => p.id === beat.pulseId);
       if (track) {
         const st = pulseStateAt(track, beat.t);

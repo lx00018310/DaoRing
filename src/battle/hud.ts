@@ -6,6 +6,7 @@ import { upgradeTalent } from '../karma';
 import { loadKarmaProfile, saveKarmaProfile } from '../storage';
 import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVisual';
 import { FOE_CUTIN_FILES, FOE_CUTIN_STYLE } from './foes';
+import { getHeroArtStyle } from './heroArts';
 import { artifactSvg, triggerFoeCounterFx } from './render';
 import { sfx } from './sfx';
 import {
@@ -383,4 +384,58 @@ export async function playFoeCounterCutIn(totalQi: number, onRestart: () => void
     toast(`未能破障（${formatQi(totalQi)} / ${formatQi(rule.threshold)}），${rule.foeName}施展「${style.skill}」扣真气 ${counter}！`, 3400);
     setHint('可调整活跃环道韵位置或收回重排，再次催动「周天」破障！');
   }
+}
+
+let comboFadeTimer = 0;
+
+export function updateComboCounter(releaseStreak: number): void {
+  if (releaseStreak <= 0) return;
+  window.clearTimeout(comboFadeTimer);
+  const hud = $('combo-hud');
+  const num = $('combo-num');
+  const fin = $('combo-finisher');
+  hud.hidden = false;
+  hud.classList.remove('fading');
+  num.textContent = `${releaseStreak}`;
+  num.className = `combo-num ${releaseStreak >= 3 ? 'tier-3' : releaseStreak === 2 ? 'tier-2' : 'tier-1'} pop`;
+  void num.offsetWidth;
+  fin.hidden = releaseStreak < 3;
+}
+
+export function finishComboCounter(releaseStreak: number): void {
+  const hud = $('combo-hud');
+  if (hud.hidden) return;
+  window.clearTimeout(comboFadeTimer);
+  const delay = releaseStreak >= 3 ? 1500 : 450;
+  comboFadeTimer = window.setTimeout(() => {
+    hud.classList.add('fading');
+    window.setTimeout(() => {
+      hud.hidden = true;
+      hud.classList.remove('fading');
+    }, 360);
+  }, delay);
+}
+
+export function resetComboCounter(): void {
+  window.clearTimeout(comboFadeTimer);
+  $('combo-hud').hidden = true;
+  $('combo-hud').classList.remove('fading');
+  $('combo-finisher').hidden = true;
+}
+
+let heroCutInTimer = 0;
+export function playHeroCutIn(configId: string): void {
+  const style = getHeroArtStyle(configId);
+  const cutinEl = $('cutin');
+  const img = $<HTMLImageElement>('cutin-img');
+  img.src = 'assets/battle/cutin_hero.webp';
+  $('cutin-foe').textContent = '道友御剑 · 连携终结';
+  $('cutin-skill').textContent = style.skill;
+  cutinEl.style.setProperty('--cutin-rgb', style.rgb);
+  cutinEl.style.setProperty('--cutin-accent', style.accent);
+  cutinEl.hidden = false;
+  window.clearTimeout(heroCutInTimer);
+  heroCutInTimer = window.setTimeout(() => {
+    cutinEl.hidden = true;
+  }, 680);
 }
