@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DaoRing · 周天斗法</title>
+    <title>DaoRing · 浮空道法斗法</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet" />
@@ -11,63 +11,69 @@
   </head>
   <body>
     <div id="stage">
-      <!-- 底层：WebGL 实时道韵漩涡着色器 -->
-      <canvas id="bg-gl" width="800" height="450" aria-hidden="true"></canvas>
-      <!-- 主舞台：演武巨殿后肩视角斗法场景渲染 -->
-      <canvas id="cv" width="1600" height="900" aria-label="斗法场景"></canvas>
-      <!-- 电影暗角与细微扫描线质感层 -->
-      <div id="crt-overlay" aria-hidden="true"></div>
+      <!-- 主舞台：演武巨殿 + 缥缈云雾 + 远景魔修 + 灵丝连结与水墨顿帧 -->
+      <canvas id="cv" width="1600" height="900" aria-label="仙侠斗法舞台"></canvas>
+      <div id="ink-vignette" aria-hidden="true"></div>
 
-      <!-- 左上：境界与真气 -->
+      <!-- 左上：境界、真气与道韵灵库 -->
       <div id="hud-l" class="hud">
-        <div class="realm"><span>境界</span><b id="realm-txt">炼气期 · 初期</b><span id="trib-tag" class="trib-tag" hidden></span></div>
-        <div class="qirow">
-          <span class="lab">真气</span>
-          <div class="bar"><i id="qi-fill"></i><em id="cost-mark"></em></div>
-          <b id="qi-txt">100</b>
+        <div class="realm-row">
+          <span class="badge-label">境界</span>
+          <b id="realm-txt">炼气期 · 初期</b>
+          <span id="combo-cap" class="cap-tag">最多连 3 式</span>
         </div>
-        <div class="sub"><span id="cost-txt"></span><span id="relics" class="relics"></span></div>
+        <div class="qi-row">
+          <span class="lab">真气</span>
+          <div class="bar"><i id="qi-fill"></i></div>
+          <b id="qi-txt">100/100</b>
+        </div>
+        <div class="deck-sub" id="deck-txt">道韵灵库 15 枚 · 待抽 9 · 弃 0</div>
       </div>
 
-      <!-- 右上：敌人与护体魔光 -->
+      <!-- 右上：对手与护体魔光 -->
       <div id="hud-r" class="hud">
-        <div class="foename" id="foe-txt"></div>
+        <div class="foe-name" id="foe-txt">血煞老魔</div>
         <div class="bar red"><i id="foe-fill"></i></div>
-        <div class="sub" id="th-txt"></div>
+        <div class="sub" id="th-txt">护体魔光 110 · 单次连招 ≥ 110 破障</div>
       </div>
 
+      <!-- 顶部工具栏 -->
       <nav id="tools" aria-label="工具">
-        <a class="tool" href="index.html" title="炼气篇教学关" aria-label="返回炼气篇教学关">阵</a>
+        <a class="tool" href="index.html" title="旧版炼气阵盘教学关" aria-label="旧版阵盘教学关">阵</a>
+        <button type="button" class="tool" id="btn-book" title="道法图谱与连招共鸣" aria-label="道法图谱">鉴</button>
+        <button type="button" class="tool" id="btn-deck" title="查看道韵灵库" aria-label="道韵灵库">库</button>
         <button type="button" class="tool" id="btn-mute" title="声音开关" aria-label="声音开关" aria-pressed="false">音</button>
-        <button type="button" class="tool" id="btn-book" title="斗法规则" aria-label="斗法规则">鉴</button>
-        <button type="button" class="tool" id="btn-talent" title="参悟天赋（功德）" aria-label="参悟天赋">悟</button>
         <button type="button" class="tool" id="btn-reset" title="重修一世" aria-label="重新开始">重</button>
       </nav>
 
-      <div id="hint" role="status"></div>
+      <!-- 主角身前半空：无边框浮空道法交互层（与 Canvas 意象一一对齐） -->
+      <div id="art-layer" aria-label="身前悬空道法"></div>
+
+      <!-- 神识悬停说明 -->
+      <div id="hint" role="status">点击身前悬空道法排布连招顺位，再点「御法出击」一气呵成破障。</div>
       <div id="toast" aria-live="polite"></div>
 
-      <!-- Balatro 风格双胶囊算分台：基础气 × 倍率 → 总产气 -->
-      <div id="tally">
-        <div class="calc-row">
-          <span class="calc-pill pill-base"><small>基础气</small><b id="calc-base">10</b></span>
-          <span class="calc-x">×</span>
-          <span class="calc-pill pill-mult"><small>倍率</small><b id="calc-mult">1.0</b></span>
+      <!-- 底部缥缈操控坞：左-本回合所汲道韵 / 中-连招推演 / 右-御法出击 -->
+      <div id="dock">
+        <div id="drawn-box">
+          <div class="dock-kicker">本回合所汲道韵 · 自动凝法</div>
+          <div id="drawn-rhymes"></div>
         </div>
-        <div class="calc-total" id="calc-total">周天运转</div>
-      </div>
 
-      <div id="slots"></div>
-      <div id="menu" hidden></div>
+        <div id="combo-panel">
+          <div id="combo-seq" class="combo-seq">尚未起势 · 请依次点击身前道法连招</div>
+          <div id="combo-res" class="combo-res"></div>
+          <div id="combo-est" class="combo-est"></div>
+        </div>
 
-      <!-- 底部：聚灵玉匣（悬空道韵灵印托盘，非纸牌） -->
-      <div id="tray">
-        <div class="tray-label" aria-hidden="true">聚 灵 玉 匣 · 蕴 藏 道 韵</div>
-        <div id="hand"></div>
+        <div id="cast-actions">
+          <button type="button" id="btn-clear" class="ghost-btn" hidden>重排</button>
+          <button type="button" id="btn-cast" class="cast-orb" disabled>
+            <span class="cast-title">御法</span>
+            <small id="cast-cost">免耗</small>
+          </button>
+        </div>
       </div>
-      <button type="button" id="btn-fuse" class="orb small" aria-label="炼化道韵">炼化</button>
-      <button type="button" id="btn-run" class="orb" aria-label="运转周天">周天<small id="run-cost"></small></button>
-      <button type="button" id="btn-skip" class="skip" hidden>跳过 ›</button>
 
       <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
       <div id="cutin" hidden aria-hidden="true">
@@ -82,10 +88,9 @@
         </div>
       </div>
 
-      <div id="fx" aria-hidden="true"></div>
+      <!-- 洞府休整 / 图谱 / 灵库 / 终局弹窗层 -->
       <div id="modal" hidden></div>
     </div>
-    <div id="rotate-hint" aria-hidden="true">横屏斗法更佳 · 请将手机横过来</div>
     <script type="module" src="/src/battle/main.ts"></script>
   </body>
 </html>
