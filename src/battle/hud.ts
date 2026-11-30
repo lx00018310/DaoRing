@@ -1,7 +1,9 @@
 // ============================================================
-// 斗法模式 · DOM HUD、手牌、提示与弹窗控制层
+// 斗法模式 · DOM HUD、本世总修为滚动、连携账本、灵宝与天赋弹窗控制层
 // ============================================================
-import { BOARD } from '../config';
+import { BOARD, getAllTalents, getRelicConfig } from '../config';
+import { upgradeTalent } from '../karma';
+import { loadKarmaProfile, saveKarmaProfile } from '../storage';
 import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVisual';
 import { FOE_CUTIN_FILES, FOE_CUTIN_STYLE } from './foes';
 import { artifactSvg, triggerFoeCounterFx } from './render';
@@ -10,10 +12,12 @@ import {
   applyFoeCounterDamage,
   applyRewardAndAdvance,
   currentRule,
+  equipBattleRelic,
   findTripleFusion,
   getBattleState,
   setInspectedSlot,
   setSelectedCardUid,
+  settleCurrentRunKarma,
 } from './state';
 import { SLOTS_PER_RING, generateStageRewards, getStageRule, type RewardChoice } from './twelveStages';
 
@@ -24,6 +28,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 };
 
 let toastTimer = 0;
+let cultAnimRaf = 0;
+let displayedCult = 0;
 
 export function toast(msg: string, ms = 2500): void {
   const toastEl = $('toast');
@@ -41,6 +47,77 @@ export function updateZoomButtonLabel(zoomIn: boolean): void {
   $('btn-zoom').textContent = zoomIn ? '🔭 拉远全境' : '🔍 拉近布阵';
 }
 
+/** 滚动更新「本世总修为」数字，跨越 1万/10万/100万/1000万 门槛触发金色放大强调 */
+export function animateTotalCultivation(prev: number, next: number, crossedMilestone: number | null): void {
+  window.cancelAnimationFrame(cultAnimRaf);
+  const el = $('cult-val');
+  const start = performance.now();
+  const dur = 320;
+  const from = Math.max(displayedCult, prev);
+
+  if (crossedMilestone) {
+    sfx.chime(4);
+    el.classList.remove('milestone');
+    void el.offsetWidth;
+    el.classList.add('milestone');
+    toast(`本世总修为突破 ${formatQi(crossedMilestone)}！`, 2600);
+  }
+
+  const tick = (now: number) => {
+    const u = Math.min(1, (now - start) / dur);
+    const eased = 1 - Math.pow(1 - u, 3);
+    displayedCult = Math.round(from + (next - from) * eased);
+    el.textContent = formatQi(displayedCult);
+    if (u < 1) {
+      cultAnimRaf = requestAnimationFrame(tick);
+    } else {
+      displayedCult = next;
+      el.textContent = formatQi(next);
+    }
+  };
+  cultAnimRaf = requestAnimationFrame(tick);
+}
+
+export function resetDisplayedCultivation(): void {
+  window.cancelAnimationFrame(cultAnimRaf);
+  displayedCult = 0;
+  $('cult-val').textContent = '0';
+  $('cult-val').classList.remove('milestone');
+}
+
+export function renderLedger(): void {
+  const st = getBattleState();
+  const listEl = $('ledger-list');
+  const sumEl = $('ledger-summary');
+  if (st.ledger.length === 0) {
+    listEl.innerHTML = '<div class="ledger-empty">本回合尚未运转周天</div>';
+    sumEl.innerHTML = '';
+    return;
+  }
+  listEl.replaceChildren(
+    ...st.ledger.map((item) => {
+      const row = document.createElement('div');
+      row.className = `ledger-row kind-${item.kind}`;
+      row.innerHTML = `<span class="l-text">${item.label}</span><b class="l-delta">${item.delta}</b>`;
+      return row;
+    }),
+  );
+  listEl.scrollTop = listEl.scrollHeight;
+
+  if (st.lastTurnSummary) {
+    const { baseQi, mult, totalQi } = st.lastTurnSummary;
+    sumEl.innerHTML = `本回合总产气 = ${formatQi(baseQi)} × ${mult.toFixed(2)} → <b class="l-total">+${formatQi(totalQi)}</b>`;
+  } else {
+    sumEl.innerHTML = '周天运转演算中…';
+  }
+}
+
+export function toggleLedgerDrawer(): void {
+  const drawer = $('ledger-drawer');
+  drawer.hidden = !drawer.hidden;
+  if (!drawer.hidden) renderLedger();
+}
+
 export function updateHud(base: number, mult: number, total: number): void {
   const st = getBattleState();
   const rule = currentRule();
@@ -54,6 +131,19 @@ export function updateHud(base: number, mult: number, total: number): void {
   $('qi-fill').style.width = `${qiPct.toFixed(1)}%`;
   $('qi-txt').textContent = `${st.qi}/${st.maxQi}`;
   $('cost-txt').textContent = `耗气 ${rule.turnCost}`;
+
+  // 渲染已装备灵宝
+  const relicBox = $('relics-bar');
+  relicBox.replaceChildren(
+    ...st.relics.map((id) => {
+      const cfg = getRelicConfig(id);
+      const chip = document.createElement('span');
+      chip.className = 'relic-chip';
+      chip.textContent = cfg.name.slice(0, 1);
+      chip.title = `${cfg.name}：${cfg.description}`;
+      return chip;
+    }),
+  );
 
   $('foe-name').textContent = rule.foeName;
   $('th-txt').textContent = `破障 ${formatQi(rule.threshold)}`;
@@ -71,6 +161,8 @@ export function updateHud(base: number, mult: number, total: number): void {
 
   $<HTMLButtonElement>('btn-run').disabled = !!st.playback || st.runStatus !== 'PLAYING';
   $<HTMLButtonElement>('btn-fuse').disabled = !!st.playback || st.runStatus !== 'PLAYING' || !findTripleFusion();
+
+  if (!$('ledger-drawer').hidden) renderLedger();
 }
 
 export function renderHand(): void {
@@ -119,6 +211,7 @@ export function openRewardModal(): void {
   const st = getBattleState();
   const nextRule = getStageRule(st.stageIndex + 1);
   const choices: RewardChoice[] = generateStageRewards(st.stageIndex + 1, Math.random);
+  const relicChoices = st.pendingRelicChoices;
   const modalEl = $('modal');
 
   modalEl.innerHTML = `
@@ -128,9 +221,33 @@ export function openRewardModal(): void {
         下一关：<b>${nextRule.stageTitle}</b> · 破障阈值 <b>${formatQi(nextRule.threshold)}</b> · 解锁新环 <b>9 个道韵位</b>
       </div>
       ${nextRule.condenseNotice ? `<div class="modal-banner">✦ ${nextRule.condenseNotice}</div>` : ''}
+      ${relicChoices.length > 0 ? '<div class="sec-kicker">灵宝认主（突破大境界赐宝 · 三选一）</div><div class="rew-grid" id="relic-grid"></div>' : ''}
+      <div class="sec-kicker">择取道韵与调息（三选一后进入下一关）</div>
       <div class="rew-grid" id="rew-grid"></div>
     </div>
   `;
+
+  if (relicChoices.length > 0) {
+    const rGrid = modalEl.querySelector('#relic-grid')!;
+    rGrid.replaceChildren(
+      ...relicChoices.map((rel) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'rew-card relic-pick';
+        btn.innerHTML = `<h3>✦ ${rel.name}</h3><p>${rel.description}</p>`;
+        btn.onclick = () => {
+          if (equipBattleRelic(rel.id)) {
+            sfx.win();
+            toast(`灵宝「${rel.name}」已认主生效！`);
+            rGrid.querySelectorAll('button').forEach((b) => (b.disabled = true));
+            btn.classList.add('chosen');
+            updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+          }
+        };
+        return btn;
+      }),
+    );
+  }
 
   const grid = modalEl.querySelector('#rew-grid')!;
   grid.replaceChildren(
@@ -160,21 +277,80 @@ export function openRewardModal(): void {
   modalEl.hidden = false;
 }
 
+export function openTalentModal(): void {
+  const profile = loadKarmaProfile();
+  const talents = getAllTalents();
+  const modalEl = $('modal');
+
+  modalEl.innerHTML = `
+    <div class="modal-card">
+      <h2>参悟天赋 · 功德轮回</h2>
+      <div style="font-size:14px;color:#ffe494;margin-bottom:12px;">
+        当前可用功德：<b>${profile.totalKarma}</b> · 累计轮回 ${profile.totalRuns} 世 · 飞升 ${profile.victories} 次（升级后下一世开局生效）
+      </div>
+      <div class="talent-list" id="talent-list"></div>
+      <button type="button" class="primary-btn" id="btn-close-talent">返回斗法</button>
+    </div>
+  `;
+
+  const list = modalEl.querySelector('#talent-list')!;
+  list.replaceChildren(
+    ...talents.map((t) => {
+      const lv = profile.unlockedTalents[t.id] ?? 0;
+      const maxed = lv >= t.maxLevel;
+      const cost = maxed ? null : t.costPerLevel[lv];
+      const row = document.createElement('div');
+      row.className = 'talent-row';
+      row.innerHTML = `
+        <div>
+          <div style="font-size:16px;font-weight:700;color:#9efce9;">${t.name} <small style="color:#ffe28a;">Lv.${lv}/${t.maxLevel}</small></div>
+          <div style="font-size:12px;color:#a8ceca;margin-top:3px;">${t.description}</div>
+        </div>
+        <button type="button" class="cam-btn talent-buy" ${maxed || (cost !== null && profile.totalKarma < cost) ? 'disabled' : ''}>
+          ${maxed ? '已圆满' : `参悟（耗 ${cost} 功德）`}
+        </button>
+      `;
+      row.querySelector('.talent-buy')!.addEventListener('click', () => {
+        const res = upgradeTalent(loadKarmaProfile(), t.id);
+        if (res.success) {
+          saveKarmaProfile(res.updatedProfile);
+          sfx.win();
+          toast(res.message);
+          openTalentModal();
+        }
+      });
+      return row;
+    }),
+  );
+
+  modalEl.querySelector('#btn-close-talent')!.addEventListener('click', () => {
+    modalEl.hidden = true;
+  });
+  modalEl.hidden = false;
+}
+
 export function openEndModal(ascended: boolean, onRestart: () => void): void {
   const st = getBattleState();
   const rule = currentRule();
+  const { karmaGained, profile } = settleCurrentRunKarma(ascended);
   const modalEl = $('modal');
   modalEl.innerHTML = `
     <div class="modal-card">
       <h2>${ascended ? '十二重周天圆满 · 飞升成仙' : '真气枯竭 · 道途陨落'}</h2>
       <p style="font-size:15px;line-height:1.85;color:#d6efec;">
         ${ascended ? '历经炼气、筑基、金丹、元婴、化神五重进阶，终破第 12 关天劫古魔，白日飞升！' : `止步于第 ${rule.stageNumber} 关（${rule.stageTitle}），兵解重修以图来世。`}<br/>
-        最高单次周天产气：<b style="color:#ffe494">${formatQi(st.maxSingleQi)}</b>
+        本世总修为：<b style="color:#8ffce6">${formatQi(st.totalCultivation)}</b> ·
+        最高单次周天产气：<b style="color:#ffe494">${formatQi(st.maxSingleQi)}</b><br/>
+        本世获得功德：<b style="color:#ffe494">+${karmaGained}</b> · 累计可用功德：<b>${profile.totalKarma}</b>
       </p>
-      <button type="button" class="primary-btn" id="btn-again">再修一世</button>
+      <div style="display:flex;gap:12px;">
+        <button type="button" class="primary-btn" id="btn-again">再修一世</button>
+        <button type="button" class="cam-btn" id="btn-open-talent" style="margin-top:18px;padding:10px 20px;">参悟天赋</button>
+      </div>
     </div>
   `;
   modalEl.querySelector('#btn-again')!.addEventListener('click', onRestart);
+  modalEl.querySelector('#btn-open-talent')!.addEventListener('click', openTalentModal);
   modalEl.hidden = false;
 }
 

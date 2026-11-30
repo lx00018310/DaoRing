@@ -25,6 +25,11 @@
             <b id="qi-txt">100/100</b>
             <span class="cost-chip" id="cost-txt">耗气 12</span>
           </div>
+          <div class="cult-row">
+            <span class="cult-lab">本世总修为</span>
+            <b id="cult-val" class="cult-val">0</b>
+            <div id="relics-bar" class="relics-bar"></div>
+          </div>
           <div class="tool-row">
             <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
             <button type="button" class="cam-btn" id="btn-fuse" disabled>✦ 三合一生阶</button>
@@ -42,6 +47,8 @@
               <option value="10">11关 化神通天 (神念+2环)</option>
               <option value="11">12关 化神问仙 (神念+3环)</option>
             </select>
+            <button type="button" class="cam-btn" id="btn-talent">悟 天赋</button>
+            <button type="button" class="cam-btn" id="btn-ledger">📜 账本</button>
             <button type="button" class="cam-btn" id="btn-mute">🔊 音效</button>
             <button type="button" class="cam-btn" id="btn-reset">重修</button>
           </div>
@@ -70,7 +77,17 @@
         <button type="button" id="btn-run" class="run-orb">周天</button>
       </div>
 
-            <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
+                  <!-- 连携账本抽屉（默认收起，点击展开） -->
+      <aside id="ledger-drawer" class="ledger-drawer" hidden>
+        <div class="ledger-head">
+          <span>周天连携账本</span>
+          <button type="button" class="cam-btn" id="btn-close-ledger">收起</button>
+        </div>
+        <div id="ledger-list" class="ledger-list"></div>
+        <div id="ledger-summary" class="ledger-summary"></div>
+      </aside>
+
+      <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
       <div id="cutin" hidden aria-hidden="true">
         <div class="cutin-band">
           <img id="cutin-img" src="" alt="" draggable="false" />

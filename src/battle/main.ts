@@ -5,8 +5,12 @@ import { sound } from '../audio';
 import { BOARD } from '../config';
 import { ROMAN } from './daoVisual';
 import {
+  animateTotalCultivation,
   openEndModal,
   openRewardModal,
+  openTalentModal,
+  resetDisplayedCultivation,
+  toggleLedgerDrawer,
   playFoeCounterCutIn,
   renderHand,
   setHint,
@@ -57,6 +61,7 @@ initRenderer(canvas);
 function startNewRun(): void {
   startNewRunState();
   clearVisualEffects();
+  resetDisplayedCultivation();
   $('modal').hidden = true;
   jumpSelect.value = '0';
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
@@ -98,6 +103,7 @@ jumpSelect.addEventListener('change', () => {
   if (getBattleState().playback) return;
   const rule = jumpToStageState(Number(jumpSelect.value));
   clearVisualEffects();
+  resetDisplayedCultivation();
   $('modal').hidden = true;
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
@@ -107,6 +113,9 @@ $('btn-mute').addEventListener('click', (e) => {
   const muted = sound.toggleMute();
   (e.currentTarget as HTMLButtonElement).textContent = muted ? '🔇 静音' : '🔊 音效';
 });
+$('btn-talent').addEventListener('click', openTalentModal);
+$('btn-ledger').addEventListener('click', toggleLedgerDrawer);
+$('btn-close-ledger').addEventListener('click', toggleLedgerDrawer);
 $('btn-reset').addEventListener('click', startNewRun);
 
 startNewRun();
@@ -119,6 +128,7 @@ function loop(now: number): void {
     onEmptyConduit: sparkEmptyConduit,
     onBeat: handleBeatVisual,
     onHudUpdate: updateHud,
+    onCultivationChanged: animateTotalCultivation,
     onPlaybackComplete: (finalQi, outcome) => {
       if (outcome === 'ASCENDED') {
         sfx.win();

@@ -71,10 +71,13 @@ export function orbArtPath(configId: string): string {
   return `assets/daos/${file}`;
 }
 
-/** 大数值按中文习惯缩写：12,345 → 1.2万，3.2亿 */
+/** 大数值按中文习惯缩写：12,345 → 1.2万，3.2亿，1.5万亿 */
 export function formatQi(value: number): string {
+  if (!Number.isFinite(value)) return '0';
   const n = Math.floor(value);
-  if (Math.abs(n) >= 1e8) return `${(n / 1e8).toFixed(n >= 1e9 ? 0 : 1)}亿`;
-  if (Math.abs(n) >= 1e4) return `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}万`;
+  const abs = Math.abs(n);
+  if (abs >= 1e12) return `${(n / 1e12).toFixed(abs >= 1e13 ? 0 : 1)}万亿`;
+  if (abs >= 1e8) return `${(n / 1e8).toFixed(abs >= 1e9 ? 0 : 1)}亿`;
+  if (abs >= 1e4) return `${(n / 1e4).toFixed(abs >= 1e5 ? 0 : 1)}万`;
   return String(n);
 }

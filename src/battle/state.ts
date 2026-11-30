@@ -1,10 +1,13 @@
 // ============================================================
 // 斗法模式 · 纯状态与状态转换层（零 DOM / 零 Canvas 依赖，可独立单测）
+// Phase 1：加入本世总修为、连携账本、功德结算、天赋增益与灵宝接入
 // ============================================================
-import { BOARD, createDao } from '../config';
+import { ALL_DAO_IDS, ALL_RELIC_IDS, BOARD, createDao, getRelicConfig } from '../config';
 import { simulateBoardTick } from '../engine';
-import type { DaoRhyme, RingTrack } from '../types';
-import { shortName } from './daoVisual';
+import { getAppliedTalentBonuses, settleRunKarma } from '../karma';
+import { loadKarmaProfile, saveKarmaProfile } from '../storage';
+import type { DaoRhyme, GameState, KarmaProfile, RelicConfig, RingTrack, RunStats } from '../types';
+import { formatQi, shortName } from './daoVisual';
 import { buildTimeline, pulseStateAt, type Beat, type SlotRef, type Timeline } from './timeline';
 import {
   SLOTS_PER_RING,
@@ -22,6 +25,13 @@ export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 export interface Pt {
   x: number;
   y: number;
+}
+
+export interface LedgerEntry {
+  seq: number;
+  label: string;
+  delta: string;
+  kind: 'add' | 'mult' | 'release';
 }
 
 export interface Playback {
@@ -52,11 +62,22 @@ export interface CameraState {
   isZoomedIn: boolean;
 }
 
+export interface KarmaResult {
+  karmaGained: number;
+  profile: KarmaProfile;
+}
+
 export interface BattleStateSnapshot {
   readonly stageIndex: number;
   readonly qi: number;
   readonly maxQi: number;
   readonly maxSingleQi: number;
+  readonly totalCultivation: number;
+  readonly runStats: Readonly<RunStats>;
+  readonly relics: readonly string[];
+  readonly pendingRelicChoices: readonly RelicConfig[];
+  readonly ledger: readonly LedgerEntry[];
+  readonly lastTurnSummary: Readonly<{ baseQi: number; mult: number; totalQi: number }> | null;
   readonly runStatus: RunStatus;
   readonly board: readonly RingTrack[];
   readonly hand: readonly DaoRhyme[];
@@ -67,10 +88,21 @@ export interface BattleStateSnapshot {
   readonly camera: Readonly<CameraState>;
 }
 
+const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+export const CULTIVATION_MILESTONES = [1e4, 1e5, 1e6, 1e7, 1e8] as const;
+
 let stageIndex = 0;
 let qi = 100;
 let maxQi = 100;
 let maxSingleQi = 0;
+let totalCultivation = 0;
+let runStats: RunStats = emptyStats();
+let relics: string[] = [];
+let pendingRelicChoices: RelicConfig[] = [];
+let ledger: LedgerEntry[] = [];
+let lastTurnSummary: { baseQi: number; mult: number; totalQi: number } | null = null;
+let karmaSettled: KarmaResult | null = null;
+
 let runStatus: RunStatus = 'PLAYING';
 let board: RingTrack[] = [];
 let hand: DaoRhyme[] = [];
@@ -87,6 +119,10 @@ const camera: CameraState = {
   isZoomedIn: false,
 };
 
+function emptyStats(): RunStats {
+  return { stagesCleared: 0, totalQiGenerated: 0, highestSingleQi: 0, turnsPlayed: 0, daosFused: 0 };
+}
+
 export const slotKey = (ring: number, slot: number): string => `${ring}:${slot}`;
 
 export function currentRule(): StageRule {
@@ -99,6 +135,12 @@ export function getBattleState(): BattleStateSnapshot {
     qi,
     maxQi,
     maxSingleQi,
+    totalCultivation,
+    runStats,
+    relics,
+    pendingRelicChoices,
+    ledger,
+    lastTurnSummary,
     runStatus,
     board,
     hand,
@@ -138,25 +180,47 @@ export function stepCamera(dt: number): void {
   camera.panX += (camera.targetPanX - camera.panX) * k;
 }
 
-export function startNewRunState(): void {
+export function startNewRunState(rng: () => number = Math.random): void {
+  const profile = loadKarmaProfile();
+  const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
+
   stageIndex = 0;
-  maxQi = 100;
-  qi = 100;
+  maxQi = 100 + bonuses.initialQi;
+  qi = maxQi;
   maxSingleQi = 0;
+  totalCultivation = 0;
+  runStats = emptyStats();
+  relics = [];
+  pendingRelicChoices = [];
+  ledger = [];
+  lastTurnSummary = null;
+  karmaSettled = null;
   runStatus = 'PLAYING';
   board = createTwelveRingBoard(1);
   hand = createOpeningHand();
+
+  for (let i = 0; i < bonuses.initialHand; i++) {
+    const id = ALL_DAO_IDS[Math.floor(rng() * ALL_DAO_IDS.length)];
+    hand.push(createDao(id, 1, nextStageUid('talent_hand')));
+  }
+
   selectedCardUid = null;
   inspectedSlot = null;
   playback = null;
 }
 
 export function jumpToStageState(targetIdx: number): StageRule {
+  const profile = loadKarmaProfile();
+  const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
   stageIndex = Math.max(0, Math.min(TOTAL_STAGES - 1, targetIdx));
   const rule = currentRule();
-  maxQi = 100 + rule.realmIndex * 90;
+  maxQi = 100 + rule.realmIndex * 90 + bonuses.initialQi;
   qi = maxQi;
   runStatus = 'PLAYING';
+  pendingRelicChoices = [];
+  ledger = [];
+  lastTurnSummary = null;
+  karmaSettled = null;
   board = createTwelveRingBoard(rule.unlockedRings);
 
   const put = (r: number, s: number, id: string, lv: number) => {
@@ -216,6 +280,7 @@ export function applyTripleFusion(): DaoRhyme | null {
   }
   const upgraded = createDao(f.configId, f.level + 1, nextStageUid('fuse'));
   hand.push(upgraded);
+  runStats.daosFused += 1;
   return upgraded;
 }
 
@@ -244,13 +309,39 @@ export function recallSlotToHand(hit: SlotRef): DaoRhyme | null {
   return existing;
 }
 
+/** 突破大境界（condenseNotice !== null）时随机抽取 3 件未拥有灵宝 */
+export function rollBreakthroughRelics(nextStageIdx: number, rng: () => number = Math.random): RelicConfig[] {
+  const nextRule = getStageRule(nextStageIdx);
+  if (!nextRule.condenseNotice) {
+    pendingRelicChoices = [];
+    return [];
+  }
+  const pool = ALL_RELIC_IDS.filter((id) => !relics.includes(id));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  pendingRelicChoices = pool.slice(0, 3).map((id) => getRelicConfig(id));
+  return pendingRelicChoices;
+}
+
+export function equipBattleRelic(relicId: string): boolean {
+  if (relics.includes(relicId)) return false;
+  if (!ALL_RELIC_IDS.includes(relicId)) return false;
+  relics.push(relicId);
+  pendingRelicChoices = [];
+  return true;
+}
+
 export function applyRewardAndAdvance(daos: DaoRhyme[], qiHeal: number): StageRule {
   hand.push(...daos);
   stageIndex += 1;
   const nr = currentRule();
   board[nr.unlockedRings - 1].unlocked = true;
-  maxQi = Math.max(maxQi, 100 + nr.realmIndex * 90);
+  const bonuses = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
+  maxQi = Math.max(maxQi, 100 + nr.realmIndex * 90 + bonuses.initialQi);
   qi = Math.min(maxQi, qi + qiHeal);
+  pendingRelicChoices = [];
   runStatus = 'PLAYING';
   return nr;
 }
@@ -264,14 +355,64 @@ export function applyFoeCounterDamage(counter: number): boolean {
   return false;
 }
 
+/** 单局结束时结算功德并持久化写入存档（幂等） */
+export function settleCurrentRunKarma(ascended: boolean): KarmaResult {
+  if (karmaSettled) return karmaSettled;
+  const rule = currentRule();
+  const fakeGameState: GameState = {
+    realm: rule.realmIndex,
+    subStage: 0,
+    currentQi: qi,
+    stageThreshold: rule.threshold,
+    turnCountInStage: 1,
+    nextQiCost: rule.turnCost,
+    appliedTalents: loadKarmaProfile().unlockedTalents,
+    board,
+    hand,
+    relics,
+    activeTribulation: null,
+    rebirthUsed: false,
+    freeTurnsLeft: 0,
+    isGameOver: !ascended,
+    isVictory: ascended,
+    runStats: { ...runStats },
+  };
+  const profile = loadKarmaProfile();
+  const { karmaGained, updatedProfile } = settleRunKarma(fakeGameState, profile);
+  saveKarmaProfile(updatedProfile);
+  karmaSettled = { karmaGained, profile: updatedProfile };
+  return karmaSettled;
+}
+
+function recordLedgerEntry(beat: Beat): void {
+  if (beat.kind === 'expire') return;
+  const seq = ledger.length + 1;
+  const tag = CIRCLED_NUMS[seq - 1] ?? `${seq}`;
+  const node = board[beat.at.ring]?.slots[beat.at.slot];
+  const nodeName = node ? shortName(node) : '星位';
+
+  if (beat.kind === 'release') {
+    const delta = beat.qi ? `+${formatQi(beat.qi)}` : beat.text;
+    ledger.push({ seq, label: `第${tag}枪 · ${beat.releaseName ?? nodeName} 释放`, delta, kind: 'release' });
+  } else if (beat.kind === 'crit' || beat.kind === 'synergy') {
+    ledger.push({ seq, label: `第${tag}枪 · ${nodeName} ${beat.text}${beat.kind === 'crit' ? '（暴击！）' : ''}`, delta: beat.text, kind: 'mult' });
+  } else {
+    const isMult = beat.text.includes('×') || beat.text.includes('x');
+    ledger.push({ seq, label: `第${tag}枪 · ${nodeName} ${beat.text}`, delta: beat.text, kind: isMult ? 'mult' : 'add' });
+  }
+}
+
 export function startZhouTianPlayback(rng: () => number = Math.random): Playback | null {
   if (playback || runStatus !== 'PLAYING') return null;
   const rule = currentRule();
   qi = Math.max(0, qi - rule.turnCost);
+  runStats.turnsPlayed += 1;
   selectedCardUid = null;
   inspectedSlot = null;
+  ledger = [];
+  lastTurnSummary = null;
 
-  const sim = simulateBoardTick(board, rng, { relics: [] });
+  const sim = simulateBoardTick(board, rng, { relics: [...relics] });
   const timeline = buildTimeline(sim.logs, BOARD.initialBaseQi, BOARD.initialMultiplier);
   playback = {
     timeline,
@@ -292,6 +433,7 @@ export interface PlaybackTickCallbacks {
   onEmptyConduit: (ring: number, slot: number) => void;
   onBeat: (beat: Beat) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
+  onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
   onPlaybackComplete: (totalQi: number, outcome: 'ASCENDED' | 'REWARD' | 'COUNTER') => void;
 }
 
@@ -320,6 +462,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
       if (beat.kind === 'release' && beat.qi) {
         playback.shownQi += beat.qi;
       }
+      recordLedgerEntry(beat);
       cb.onBeat(beat);
       const track = tl.pulses.find((p) => p.id === beat.pulseId);
       if (track) {
@@ -342,14 +485,29 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
     playback.holdTimer -= dt;
     if (playback.holdTimer <= 0) {
       const finalQi = playback.timeline.totalQi;
+      const finalBase = playback.baseQi;
+      const finalMult = playback.mult;
       playback = null;
+
+      // 累加「本世总修为」与运行统计（永不在回合间清零）
+      const prevCult = totalCultivation;
+      totalCultivation += finalQi;
+      runStats.totalQiGenerated = totalCultivation;
       if (finalQi > maxSingleQi) maxSingleQi = finalQi;
+      runStats.highestSingleQi = maxSingleQi;
+      lastTurnSummary = { baseQi: finalBase, mult: finalMult, totalQi: finalQi };
+
+      const crossed = CULTIVATION_MILESTONES.find((m) => prevCult < m && totalCultivation >= m) ?? null;
+      cb.onCultivationChanged?.(prevCult, totalCultivation, crossed);
+
       if (finalQi >= rule.threshold) {
+        runStats.stagesCleared += 1;
         if (stageIndex >= TOTAL_STAGES - 1) {
           runStatus = 'ASCENDED';
           cb.onPlaybackComplete(finalQi, 'ASCENDED');
         } else {
           runStatus = 'REWARD';
+          rollBreakthroughRelics(stageIndex + 1);
           cb.onPlaybackComplete(finalQi, 'REWARD');
         }
       } else {
