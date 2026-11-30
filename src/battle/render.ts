@@ -10,14 +10,8 @@ import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, t
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 
-export const STAGE_W = 1600;
-export const STAGE_H = 900;
-export const RING_CX = 795;
-export const RING_CY = 576;
-export const RING_RATIO = 0.35;
-export const BASE_R = 132;
-export const RING_GAP = 94;
-export const FOE_POS: Pt = { x: 1095, y: 312 };
+import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
+export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W };
 
 const RUNES = '乾坤震巽坎离艮兑太虚周天剑气分光升维破妄归宗无极青竹雷劫'.split('');
 
@@ -107,6 +101,13 @@ let heroCastTier: 0 | 1 | 2 | 3 = 0;
 let screenFlash = 0;
 let slowmoTimer = 0;
 let slowmoFactor = 1.0;
+let riseTimer = 0;
+const RISE_DURATION = 0.38;
+
+/** 仅在点击「周天」运转瞬间触发一次：法阵从主角身前锚点升起展开 */
+export function triggerFormationRise(): void {
+  riseTimer = RISE_DURATION;
+}
 
 export function getEffectiveDt(dt: number): number {
   return slowmoTimer > 0 ? dt * slowmoFactor : dt;
@@ -386,6 +387,7 @@ export function updateVisuals(dt: number): void {
   if (heroCastGlow > 0) heroCastGlow = Math.max(0, heroCastGlow - dt * 2.6);
   if (screenFlash > 0) screenFlash = Math.max(0, screenFlash - dt * 3.0);
   if (slowmoTimer > 0) slowmoTimer = Math.max(0, slowmoTimer - dt);
+  if (riseTimer > 0) riseTimer = Math.max(0, riseTimer - dt);
 
   for (const [key, v] of nodeFlash) {
     const nv = v - dt * 3.0;
@@ -1043,6 +1045,31 @@ export function render(): void {
     c.restore();
   }
 
+  // 法阵从主角身前升起/展开动效（仅运转瞬间播放 0.38s）
+  const riseActive = riseTimer > 0;
+  const riseU = riseActive ? 1 - riseTimer / RISE_DURATION : 1;
+  const riseEase = 1 - Math.pow(1 - riseU, 3);
+  c.save();
+  if (riseActive) {
+    c.globalAlpha = Math.max(0.05, riseEase);
+    const ox = HERO_ANCHOR.x + (RING_CX - HERO_ANCHOR.x) * riseEase;
+    const oy = HERO_ANCHOR.y + (RING_CY - HERO_ANCHOR.y) * riseEase;
+    c.translate(ox, oy);
+    c.scale(Math.max(0.08, riseEase), Math.max(0.08, riseEase));
+    c.translate(-RING_CX, -RING_CY);
+  }
+  // 运转或升起时，从主角剑诀锚点牵引一道青金气机丝接入阵心
+  if (riseActive || st.playback) {
+    const tetherG = c.createLinearGradient(HERO_ANCHOR.x, HERO_ANCHOR.y, RING_CX, RING_CY);
+    tetherG.addColorStop(0, 'rgba(134, 255, 232, 0.72)');
+    tetherG.addColorStop(1, 'rgba(255, 222, 126, 0.18)');
+    c.strokeStyle = tetherG;
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.moveTo(HERO_ANCHOR.x, HERO_ANCHOR.y);
+    c.quadraticCurveTo((HERO_ANCHOR.x + RING_CX) * 0.5, HERO_ANCHOR.y - 42, RING_CX - BASE_R, RING_CY);
+    c.stroke();
+  }
   drawFloatingStarRings(c);
   drawCondensedCore(c);
   drawPreviewPaths(c);
@@ -1066,6 +1093,7 @@ export function render(): void {
   }
   nodes.sort((a, b) => a.y - b.y);
   for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
+  c.restore();
 
   drawActivePulses(c);
   for (const w of ripples) {

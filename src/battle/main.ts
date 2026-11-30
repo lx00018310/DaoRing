@@ -24,25 +24,13 @@ import {
 } from './hud';
 import { bindCanvasInput, setZoom } from './input';
 import {
-  STAGE_H,
-  STAGE_W,
-  clearVisualEffects,
-  getEffectiveDt,
-  handleBeatVisual,
-  initRenderer,
-  render,
-  sparkEmptyConduit,
-  updateVisuals,
+  STAGE_H, STAGE_W, clearVisualEffects, getEffectiveDt, handleBeatVisual,
+  initRenderer, render, sparkEmptyConduit, triggerFormationRise, updateVisuals,
 } from './render';
 import { sfx } from './sfx';
 import {
-  applyTripleFusion,
-  getBattleState,
-  jumpToStageState,
-  startNewRunState,
-  startZhouTianPlayback,
-  stepCamera,
-  tickPlayback,
+  applyTripleFusion, getBattleState, jumpToStageState, startNewRunState,
+  startZhouTianPlayback, stepCamera, tickPlayback,
 } from './state';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -83,6 +71,7 @@ function onRunClick(): void {
   setZoom(false, updateZoomButtonLabel);
   clearVisualEffects();
   resetComboCounter();
+  triggerFormationRise();
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   setHint('周天极速运转中：未触发道韵暗态，命中瞬间高亮点爆！');
   sfx.chime(2);
