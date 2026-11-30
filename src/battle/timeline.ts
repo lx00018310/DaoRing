@@ -9,7 +9,7 @@
 // ============================================================
 import { BOARD } from '../config';
 import type { SimulationLogEntry } from '../types';
-import type { SlotRef } from './geometry';
+export interface SlotRef { ring: number; slot: number; }
 
 export type MoveKind = 'step' | 'ascend' | 'jump' | 'reverse' | 'split';
 

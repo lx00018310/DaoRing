@@ -1,0 +1,1069 @@
+// ============================================================
+// 斗法模式 · Canvas 渲染与粒子特效层
+// ============================================================
+import type { DaoRhyme } from '../types';
+import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVisual';
+import { FOE_ART_FILES, type FoeArt } from './foes';
+import { sfx } from './sfx';
+import { currentRule, getBattleState, getSlotPaths, slotKey, type Pt } from './state';
+import type { Beat } from './timeline';
+import { SLOTS_PER_RING } from './twelveStages';
+
+export const STAGE_W = 1600;
+export const STAGE_H = 900;
+export const RING_CX = 795;
+export const RING_CY = 576;
+export const RING_RATIO = 0.35;
+export const BASE_R = 132;
+export const RING_GAP = 94;
+export const FOE_POS: Pt = { x: 1095, y: 312 };
+
+const RUNES = '乾坤震巽坎离艮兑太虚周天剑气分光升维破妄归宗无极青竹雷劫'.split('');
+
+type CalloutStyle = 'num' | 'split' | 'jump' | 'reverse' | 'crit' | 'sword' | 'burst';
+
+interface FloatCallout {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  size: number;
+  style: CalloutStyle;
+  life: number;
+  max: number;
+}
+
+interface SwordVolley {
+  x0: number;
+  y0: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  x1: number;
+  y1: number;
+  t: number;
+  dur: number;
+  kind: 'sword' | 'burst';
+  rgb: string;
+  trail: Pt[];
+}
+
+interface PulseRipple {
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  life: number;
+  max: number;
+  rgb: string;
+}
+
+interface Lightning {
+  pts: Pt[];
+  life: number;
+  max: number;
+  rgb: string;
+}
+
+interface AscendBeam {
+  x: number;
+  y: number;
+  life: number;
+  max: number;
+  rgb: string;
+}
+
+let ctx: CanvasRenderingContext2D | null = null;
+const bgImg = new Image();
+bgImg.src = 'assets/battle/bg_martial_plaza_ots.webp';
+
+function loadImg(src: string): HTMLImageElement {
+  const i = new Image();
+  i.src = src;
+  return i;
+}
+
+const foeImgs: Record<FoeArt, HTMLImageElement> = {
+  elder: loadImg(`assets/battle/${FOE_ART_FILES.elder}`),
+  corpse: loadImg(`assets/battle/${FOE_ART_FILES.corpse}`),
+  lord: loadImg(`assets/battle/${FOE_ART_FILES.lord}`),
+  bone: loadImg(`assets/battle/${FOE_ART_FILES.bone}`),
+  god: loadImg(`assets/battle/${FOE_ART_FILES.god}`),
+};
+
+const nodeFlash = new Map<string, number>();
+const emptyConduitSpark = new Map<string, number>();
+let corePulse = 0;
+let time = 0;
+let foeHit = 0;
+let shake = 0;
+
+const callouts: FloatCallout[] = [];
+const volleys: SwordVolley[] = [];
+const ripples: PulseRipple[] = [];
+const bolts: Lightning[] = [];
+const beams: AscendBeam[] = [];
+const motes = Array.from({ length: 48 }, (_, i) => ({
+  x: Math.random() * STAGE_W,
+  y: Math.random() * STAGE_H,
+  vx: (Math.random() - 0.5) * 16,
+  vy: -12 - Math.random() * 18,
+  r: 1.4 + Math.random() * 2.4,
+  p: i * 0.6,
+  rgb: i % 3 === 0 ? '255,222,126' : '118,255,232',
+}));
+
+export function initRenderer(canvas: HTMLCanvasElement): void {
+  const c = canvas.getContext('2d');
+  if (!c) throw new Error('Canvas 2D unavailable');
+  ctx = c;
+}
+
+export function clearVisualEffects(): void {
+  nodeFlash.clear();
+  emptyConduitSpark.clear();
+}
+
+export function sparkEmptyConduit(ring: number, slot: number): void {
+  emptyConduitSpark.set(slotKey(ring, slot), 1.0);
+}
+
+export function spawnPlaceRipple(ring: number, slot: number, rgb: string): void {
+  const sp = slotPos(ring, slot);
+  ripples.push({ x: sp.x, y: sp.y, r: 12, maxR: 78, life: 0.42, max: 0.42, rgb });
+}
+
+export function triggerFoeCounterFx(rgb: string, counter: number): void {
+  bolts.push(makeBolt(FOE_POS.x, FOE_POS.y, 410, 680, rgb));
+  bolts.push(makeBolt(FOE_POS.x + 28, FOE_POS.y - 16, 460, 720, rgb));
+  ripples.push({ x: 430, y: 690, r: 16, maxR: 160, life: 0.45, max: 0.45, rgb });
+  callouts.push({ x: 450, y: 620, vy: 52, text: `-${counter}`, color: '#ff6e5a', size: 38, style: 'burst', life: 1.15, max: 1.15 });
+  shake = 16;
+}
+
+export function visibleRingRadius(localIdx: number): number {
+  return BASE_R + RING_GAP * localIdx;
+}
+
+export function slotAngle(slot: number): number {
+  return Math.PI + (slot * Math.PI * 2) / SLOTS_PER_RING;
+}
+
+export function slotPos(ring: number, slot: number): Pt {
+  const rule = currentRule();
+  if (ring < rule.lockedRings) {
+    return { x: RING_CX, y: RING_CY - 8 };
+  }
+  const localIdx = ring - rule.lockedRings;
+  const r = visibleRingRadius(localIdx);
+  const a = slotAngle(slot);
+  const hoverLift = Math.sin(time * 1.4 + localIdx * 0.7) * 3.2 - localIdx * 5;
+  return {
+    x: RING_CX + Math.cos(a) * r,
+    y: RING_CY + Math.sin(a) * r * RING_RATIO + hoverLift,
+  };
+}
+
+/** 与星轨阵中法器意象 1:1 完全一致的底部道韵 SVG 图标 */
+export function artifactSvg(configId: string): string {
+  switch (configId) {
+    case 'dao_sword':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g fill="#7effe6" filter="drop-shadow(0 0 4px #56ffe0)">
+        <polygon points="24,5 27,28 24,34 21,28" fill="#dcfff8"/>
+        <polygon points="14,10 16.5,29 14,34 11.5,29"/>
+        <polygon points="34,10 36.5,29 34,34 31.5,29"/>
+        <polygon points="7,16 9,31 7,35 5,31" opacity="0.82"/>
+        <polygon points="41,16 43,31 41,35 39,31" opacity="0.82"/>
+      </g></svg>`;
+    case 'dao_gather':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g fill="rgba(232,250,255,0.92)" filter="drop-shadow(0 0 5px #8ef8ff)">
+        <circle cx="15" cy="28" r="9"/><circle cx="24" cy="21" r="11"/><circle cx="34" cy="28" r="8.5"/><ellipse cx="24" cy="31" rx="14" ry="7"/>
+      </g></svg>`;
+    case 'dao_burst':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g transform="rotate(8 24 24)" filter="drop-shadow(0 0 5px #ff7438)">
+        <rect x="14" y="7" width="20" height="34" rx="2" fill="rgba(255,92,44,0.9)" stroke="#ffe284" stroke-width="2.2"/>
+        <polyline points="25,12 20,24 26,24 22,36" fill="none" stroke="#fff5c0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </g></svg>`;
+    case 'dao_chain':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g filter="drop-shadow(0 0 5px #6eeaff)">
+        <polygon points="24,5 37,24 24,43 11,24" fill="rgba(122,248,255,0.86)" stroke="#fff3c4" stroke-width="2"/>
+        <polygon points="24,12 31,24 24,36 17,24" fill="rgba(255,255,255,0.45)"/>
+      </g></svg>`;
+    case 'dao_jump':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g filter="drop-shadow(0 0 5px #ffd972)">
+        <line x1="15" y1="42" x2="15" y2="7" stroke="#ffe48a" stroke-width="2.8" stroke-linecap="round"/>
+        <polygon points="16,8 38,16 16,27" fill="rgba(255,218,110,0.92)" stroke="#fff4cc" stroke-width="1.4"/>
+        <polyline points="22,19 26,13 30,19" fill="none" stroke="#182226" stroke-width="2" stroke-linecap="round"/>
+      </g></svg>`;
+    case 'dao_reverse':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g fill="none" stroke="#d4a6ff" stroke-width="2.2" filter="drop-shadow(0 0 5px #c488ff)">
+        <ellipse cx="24" cy="24" rx="16" ry="8" transform="rotate(32 24 24)"/>
+        <ellipse cx="24" cy="24" rx="16" ry="8" transform="rotate(-32 24 24)" stroke="#ffe299"/>
+        <circle cx="24" cy="24" r="4" fill="#f4e4ff" stroke="none"/>
+      </g></svg>`;
+    case 'dao_crit':
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g filter="drop-shadow(0 0 5px #ffd464)">
+        <polygon points="24,4 28,20 44,24 28,28 24,44 20,28 4,24 20,20" fill="#ffe07a" stroke="#fff7d6" stroke-width="1.2"/>
+        <circle cx="24" cy="24" r="4.5" fill="#ffffff"/>
+      </g></svg>`;
+    default:
+      return `<svg viewBox="0 0 48 48" class="art-svg"><g fill="none" stroke="#84ffe8" stroke-width="2" filter="drop-shadow(0 0 5px #76ffe4)">
+        <circle cx="24" cy="24" r="15" stroke-dasharray="6 4"/>
+        <circle cx="24" cy="24" r="8" stroke="#ffe28a"/>
+        <circle cx="24" cy="24" r="3" fill="#ffffff" stroke="none"/>
+      </g></svg>`;
+  }
+}
+
+export function makeBolt(x0: number, y0: number, x1: number, y1: number, rgb: string): Lightning {
+  const pts: Pt[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const k = i / 8;
+    const j = i === 0 || i === 8 ? 0 : (Math.random() - 0.5) * 48;
+    pts.push({ x: x0 + (x1 - x0) * k + j, y: y0 + (y1 - y0) * k + j * 0.35 });
+  }
+  return { pts, life: 0.28, max: 0.28, rgb };
+}
+
+function extractNumericOnly(raw: string): string | null {
+  const m = raw.match(/([+×x]\s*\d+(?:\.\d+)?[万亿%]?)/i);
+  if (m) return m[1].replace(/\s+/g, '').replace(/^x/i, '×');
+  return null;
+}
+
+export function handleBeatVisual(beat: Beat): void {
+  const rule = currentRule();
+  const key = slotKey(beat.at.ring, beat.at.slot);
+  const isLocked = beat.at.ring < rule.lockedRings;
+  const p = slotPos(beat.at.ring, beat.at.slot);
+
+  if (isLocked) corePulse = 1.0;
+  else nodeFlash.set(key, 1.0);
+
+  if (beat.kind === 'expire') return;
+
+  const rgbMap: Record<Beat['kind'], string> = {
+    amplify: '116,255,228',
+    crit: '255,214,96',
+    split: '98,242,255',
+    synergy: '255,232,140',
+    jump: '255,224,104',
+    reverse: '208,156,255',
+    lucky: '255,222,120',
+    release: '255,140,88',
+    expire: '140,164,168',
+  };
+
+  ripples.push({ x: p.x, y: p.y, r: 12, maxR: beat.kind === 'release' ? 115 : 68, life: 0.36, max: 0.36, rgb: rgbMap[beat.kind] });
+
+  if (beat.kind === 'split') {
+    sfx.chime(3);
+    callouts.push({ x: p.x, y: p.y - 44, vy: 56, text: '分光!', color: '#78f2ff', size: 30, style: 'split', life: 0.95, max: 0.95 });
+  } else if (beat.kind === 'jump') {
+    sfx.chime(5);
+    beams.push({ x: p.x, y: p.y, life: 0.42, max: 0.42, rgb: '255,224,108' });
+    callouts.push({ x: p.x, y: p.y - 46, vy: 64, text: '升维!', color: '#ffe47c', size: 32, style: 'jump', life: 0.95, max: 0.95 });
+    const num = extractNumericOnly(beat.text);
+    if (num) callouts.push({ x: p.x + 26, y: p.y - 26, vy: 46, text: num, color: '#98ffe8', size: 22, style: 'num', life: 0.85, max: 0.85 });
+  } else if (beat.kind === 'reverse') {
+    sfx.chime(4);
+    callouts.push({ x: p.x, y: p.y - 44, vy: 52, text: '逆流!', color: '#d4a6ff', size: 30, style: 'reverse', life: 0.95, max: 0.95 });
+  } else if (beat.kind === 'crit') {
+    sfx.chime(4);
+    shake = Math.max(shake, 5);
+    const num = extractNumericOnly(beat.text) ?? '×2';
+    callouts.push({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
+  } else if (beat.kind === 'release') {
+    const isSword = (beat.releaseName ?? '').includes('剑');
+    const qiText = beat.qi ? `+${formatQi(beat.qi)}` : extractNumericOnly(beat.text) ?? '';
+    callouts.push({ x: p.x, y: p.y - 54, vy: 64, text: isSword ? '万剑!' : '灵爆!', color: isSword ? '#84ffe8' : '#ff9a68', size: 34, style: isSword ? 'sword' : 'burst', life: 1.05, max: 1.05 });
+    if (qiText) callouts.push({ x: p.x, y: p.y - 24, vy: 50, text: qiText, color: '#ffe89a', size: 30, style: 'num', life: 1.05, max: 1.05 });
+
+    if (isSword) {
+      sfx.sword();
+      for (let i = 0; i < 8; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const arcSpread = (160 + i * 38) * side;
+        volleys.push({
+          x0: p.x + (Math.random() - 0.5) * 32,
+          y0: p.y - 22,
+          cx1: p.x + arcSpread * 0.75,
+          cy1: p.y - 140 - Math.random() * 90,
+          cx2: FOE_POS.x + arcSpread * 0.85,
+          cy2: FOE_POS.y - 80 + (Math.random() - 0.5) * 90,
+          x1: FOE_POS.x + (Math.random() - 0.5) * 44,
+          y1: FOE_POS.y + (Math.random() - 0.5) * 44,
+          t: -i * 0.03,
+          dur: 0.36,
+          kind: 'sword',
+          rgb: i % 3 === 0 ? '255,226,132' : '110,255,232',
+          trail: [],
+        });
+      }
+    } else {
+      sfx.thunder();
+      volleys.push({
+        x0: p.x,
+        y0: p.y - 22,
+        cx1: (p.x + FOE_POS.x) * 0.5 - 80,
+        cy1: p.y - 210,
+        cx2: FOE_POS.x + 60,
+        cy2: FOE_POS.y - 140,
+        x1: FOE_POS.x,
+        y1: FOE_POS.y,
+        t: 0,
+        dur: 0.32,
+        kind: 'burst',
+        rgb: '255,154,84',
+        trail: [],
+      });
+      bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 60, 20, FOE_POS.x, FOE_POS.y + 30, '255,204,104'));
+    }
+
+    if (beat.qi) {
+      foeHit = 1.0;
+      shake = Math.max(shake, beat.qi >= 200 ? 12 : 6);
+    }
+  } else {
+    sfx.chime(1);
+    const num = extractNumericOnly(beat.text);
+    if (num) {
+      callouts.push({
+        x: p.x + (Math.random() - 0.5) * 20,
+        y: p.y - 40,
+        vy: 54,
+        text: num,
+        color: num.startsWith('×') ? '#ffe284' : '#84ffe8',
+        size: 25,
+        style: 'num',
+        life: 0.85,
+        max: 0.85,
+      });
+    }
+  }
+}
+
+export function updateVisuals(dt: number): void {
+  time += dt;
+  if (foeHit > 0) foeHit = Math.max(0, foeHit - dt * 3.8);
+  if (shake > 0) shake = Math.max(0, shake - dt * 36);
+  if (corePulse > 0) corePulse = Math.max(0, corePulse - dt * 2.8);
+
+  for (const [key, v] of nodeFlash) {
+    const nv = v - dt * 3.0;
+    if (nv <= 0) nodeFlash.delete(key);
+    else nodeFlash.set(key, nv);
+  }
+  for (const [key, v] of emptyConduitSpark) {
+    const nv = v - dt * 4.2;
+    if (nv <= 0) emptyConduitSpark.delete(key);
+    else emptyConduitSpark.set(key, nv);
+  }
+  for (const m of motes) {
+    m.x += m.vx * dt;
+    m.y += m.vy * dt;
+    if (m.y < -10) {
+      m.y = STAGE_H + 10;
+      m.x = Math.random() * STAGE_W;
+    }
+  }
+  for (let i = callouts.length - 1; i >= 0; i--) {
+    callouts[i].life -= dt;
+    callouts[i].y -= callouts[i].vy * dt;
+    if (callouts[i].life <= 0) callouts.splice(i, 1);
+  }
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const w = ripples[i];
+    w.life -= dt;
+    w.r = w.maxR * (1 - Math.max(0, w.life / w.max));
+    if (w.life <= 0) ripples.splice(i, 1);
+  }
+  for (let i = beams.length - 1; i >= 0; i--) {
+    beams[i].life -= dt;
+    if (beams[i].life <= 0) beams.splice(i, 1);
+  }
+  for (let i = volleys.length - 1; i >= 0; i--) {
+    const v = volleys[i];
+    v.t += dt / v.dur;
+    if (v.t >= 0 && v.t <= 1) {
+      const u = 1 - v.t;
+      const x = u * u * u * v.x0 + 3 * u * u * v.t * v.cx1 + 3 * u * v.t * v.t * v.cx2 + v.t * v.t * v.t * v.x1;
+      const y = u * u * u * v.y0 + 3 * u * u * v.t * v.cy1 + 3 * u * v.t * v.t * v.cy2 + v.t * v.t * v.t * v.y1;
+      v.trail.push({ x, y });
+      if (v.trail.length > 14) v.trail.shift();
+    }
+    if (v.t >= 1.1) volleys.splice(i, 1);
+  }
+  for (let i = bolts.length - 1; i >= 0; i--) {
+    bolts[i].life -= dt;
+    if (bolts[i].life <= 0) bolts.splice(i, 1);
+  }
+}
+
+function drawCondensedCore(c: CanvasRenderingContext2D): void {
+  const rule = currentRule();
+  if (!rule.coreName) return;
+
+  const cx = RING_CX;
+  const cy = RING_CY - 8 + Math.sin(time * 2.0) * 3;
+  const pulseBoost = 1 + corePulse * 0.36;
+  const r = 34 * pulseBoost;
+
+  const palette = rule.coreName === '金丹'
+    ? { inner: '#fffef0', mid: '#ffd872', outer: '#d88b26', rgb: '255,214,108' }
+    : rule.coreName === '元婴'
+      ? { inner: '#f8f0ff', mid: '#c89eff', outer: '#6e3cc4', rgb: '202,154,255' }
+      : { inner: '#f4ffff', mid: '#86ffe8', outer: '#22a699', rgb: '124,255,232' };
+
+  c.save();
+  const g = c.createRadialGradient(cx, cy, 4, cx, cy, r * 2.6);
+  g.addColorStop(0, `rgba(${palette.rgb}, ${0.88 + corePulse * 0.12})`);
+  g.addColorStop(0.45, `rgba(${palette.rgb}, ${0.38 + corePulse * 0.25})`);
+  g.addColorStop(1, `rgba(${palette.rgb}, 0)`);
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(cx, cy, r * 2.6, 0, Math.PI * 2);
+  c.fill();
+
+  for (let i = 0; i < 3; i++) {
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(time * (i % 2 === 0 ? 1.1 : -0.9) + i);
+    c.strokeStyle = `rgba(${palette.rgb}, ${0.85 - i * 0.2})`;
+    c.lineWidth = 1.6;
+    c.setLineDash([8, 6]);
+    c.beginPath();
+    c.ellipse(0, 0, r + 10 + i * 7, (r + 10 + i * 7) * 0.48, i * 0.4, 0, Math.PI * 2);
+    c.stroke();
+    c.setLineDash([]);
+    c.restore();
+  }
+
+  const coreG = c.createRadialGradient(cx - 6, cy - 6, 2, cx, cy, r * 0.75);
+  coreG.addColorStop(0, palette.inner);
+  coreG.addColorStop(0.5, palette.mid);
+  coreG.addColorStop(1, palette.outer);
+  c.fillStyle = coreG;
+  c.beginPath();
+  c.arc(cx, cy, r * 0.75, 0, Math.PI * 2);
+  c.fill();
+
+  c.shadowColor = 'rgba(0,0,0,0.95)';
+  c.shadowBlur = 8;
+  c.font = '700 20px "Ma Shan Zheng", "Noto Serif SC", serif';
+  c.fillStyle = '#181004';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(rule.coreName, cx, cy + 1);
+
+  c.textBaseline = 'alphabetic';
+  c.font = '700 11px "Noto Serif SC", serif';
+  c.fillStyle = '#ffe8a8';
+  c.fillText(`已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
+  c.restore();
+}
+
+function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
+  const rule = currentRule();
+  const visibleCount = rule.activeRingCount;
+  const maxR = visibleRingRadius(visibleCount - 1) + 34;
+
+  c.save();
+  const shadowG = c.createRadialGradient(RING_CX, RING_CY + 28, 30, RING_CX, RING_CY + 28, maxR);
+  shadowG.addColorStop(0, 'rgba(92, 255, 228, 0.18)');
+  shadowG.addColorStop(0.65, 'rgba(72, 224, 206, 0.08)');
+  shadowG.addColorStop(1, 'rgba(72, 224, 206, 0)');
+  c.save();
+  c.translate(RING_CX, RING_CY + 28);
+  c.scale(1, RING_RATIO);
+  c.fillStyle = shadowG;
+  c.beginPath();
+  c.arc(0, 0, maxR, 0, Math.PI * 2);
+  c.fill();
+  c.restore();
+
+  for (let localIdx = 0; localIdx < visibleCount; localIdx++) {
+    const ring = rule.lockedRings + localIdx;
+    const rad = visibleRingRadius(localIdx);
+    const hoverLift = Math.sin(time * 1.4 + localIdx * 0.7) * 3.2 - localIdx * 5;
+    const cy = RING_CY + hoverLift;
+    const rgb = rule.realmIndex >= 2 ? '255,218,128' : '116,255,232';
+
+    c.save();
+    c.strokeStyle = `rgba(${rgb}, 0.22)`;
+    c.lineWidth = 10;
+    c.beginPath();
+    c.ellipse(RING_CX, cy, rad, rad * RING_RATIO, 0, 0, Math.PI * 2);
+    c.stroke();
+
+    c.strokeStyle = `rgba(${rgb}, 0.86)`;
+    c.lineWidth = 2.4;
+    c.shadowColor = `rgba(${rgb}, 0.92)`;
+    c.shadowBlur = 14;
+    c.beginPath();
+    c.ellipse(RING_CX, cy, rad, rad * RING_RATIO, 0, 0, Math.PI * 2);
+    c.stroke();
+
+    c.shadowBlur = 0;
+    c.strokeStyle = `rgba(${rgb}, 0.34)`;
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.ellipse(RING_CX, cy, rad - 13, (rad - 13) * RING_RATIO, 0, 0, Math.PI * 2);
+    c.stroke();
+
+    const runeCount = 18 + localIdx * 6;
+    const dir = localIdx % 2 === 0 ? 1 : -1;
+    c.font = '700 12px "Noto Serif SC", serif';
+    c.fillStyle = `rgba(${rgb}, 0.56)`;
+    c.textAlign = 'center';
+    for (let k = 0; k < runeCount; k++) {
+      const a = (k / runeCount) * Math.PI * 2 + time * 0.14 * dir;
+      const rx = RING_CX + Math.cos(a) * (rad - 6.5);
+      const ry = cy + Math.sin(a) * (rad - 6.5) * RING_RATIO + 4;
+      c.fillText(RUNES[(k + ring * 5) % RUNES.length], rx, ry);
+    }
+
+    c.font = '700 12px "Noto Serif SC", serif';
+    c.fillStyle = `rgba(${rgb}, 0.88)`;
+    c.textAlign = 'left';
+    c.fillText(`第${ring + 1}环`, RING_CX + rad + 12, cy + 4);
+    c.restore();
+  }
+  c.restore();
+}
+
+function drawPreviewPaths(c: CanvasRenderingContext2D): void {
+  const st = getBattleState();
+  const focus = st.hoveredSlot ?? st.inspectedSlot;
+  if (!focus || st.playback) return;
+  const previewCard = st.selectedCardUid ? st.hand.find((card) => card.uid === st.selectedCardUid) ?? null : null;
+  const links = getSlotPaths(focus, previewCard);
+
+  c.save();
+  for (const lk of links) {
+    const p0 = slotPos(lk.from.ring, lk.from.slot);
+    if (lk.kind === 'release') {
+      const mx = (p0.x + FOE_POS.x) * 0.5 - 40;
+      const my = Math.min(p0.y, FOE_POS.y) - 90;
+      c.strokeStyle = 'rgba(255,146,96,0.9)';
+      c.lineWidth = 3.2;
+      c.setLineDash([10, 6]);
+      c.beginPath();
+      c.moveTo(p0.x, p0.y - 22);
+      c.quadraticCurveTo(mx, my, FOE_POS.x, FOE_POS.y);
+      c.stroke();
+      c.setLineDash([]);
+      c.font = '700 13px "Noto Serif SC", serif';
+      c.fillStyle = '#ffbe94';
+      c.textAlign = 'center';
+      c.fillText(lk.label, mx, my - 8);
+      continue;
+    }
+    const p1 = slotPos(lk.to.ring, lk.to.slot);
+    const styles: Record<string, { color: string; dash: number[]; width: number }> = {
+      upstream: { color: 'rgba(182,246,255,0.72)', dash: [6, 6], width: 2.4 },
+      step: { color: 'rgba(116,255,232,0.95)', dash: [], width: 3.2 },
+      split: { color: 'rgba(98,238,255,0.96)', dash: [], width: 3.4 },
+      jump: { color: 'rgba(255,222,110,0.98)', dash: [], width: 3.8 },
+      reverse: { color: 'rgba(206,158,255,0.94)', dash: [8, 5], width: 3.0 },
+    };
+    const style = styles[lk.kind];
+    const mx = (p0.x + p1.x) * 0.5;
+    const my = (p0.y + p1.y) * 0.5 - (lk.kind === 'jump' ? 56 : 34);
+
+    c.strokeStyle = style.color;
+    c.lineWidth = style.width;
+    c.shadowColor = style.color;
+    c.shadowBlur = 12;
+    c.setLineDash(style.dash);
+    c.beginPath();
+    c.moveTo(p0.x, p0.y - 14);
+    c.quadraticCurveTo(mx, my, p1.x, p1.y - 14);
+    c.stroke();
+    c.setLineDash([]);
+
+    const u = (time * 1.3) % 1;
+    const inv = 1 - u;
+    const bx = inv * inv * p0.x + 2 * inv * u * mx + u * u * p1.x;
+    const by = inv * inv * (p0.y - 14) + 2 * inv * u * my + u * u * (p1.y - 14);
+    c.fillStyle = '#ffffff';
+    c.beginPath();
+    c.arc(bx, by, 4.2, 0, Math.PI * 2);
+    c.fill();
+
+    c.font = '700 12px "Noto Serif SC", serif';
+    c.fillStyle = style.color;
+    c.textAlign = 'center';
+    c.fillText(lk.label, mx, my - 6);
+  }
+  c.restore();
+}
+
+function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null): void {
+  const st = getBattleState();
+  const p = slotPos(ring, slot);
+  const key = slotKey(ring, slot);
+  const isHover = st.hoveredSlot?.ring === ring && st.hoveredSlot?.slot === slot;
+  const isInspect = st.inspectedSlot?.ring === ring && st.inspectedSlot?.slot === slot;
+
+  c.save();
+  c.translate(p.x, p.y);
+
+  if (!node) {
+    const spark = emptyConduitSpark.get(key) ?? 0;
+    const r = isHover ? 16 : 11.5 + spark * 5;
+    c.strokeStyle = spark > 0.05 ? `rgba(148,255,238,${(0.65 + spark * 0.35).toFixed(2)})` : isHover ? '#ffe48e' : 'rgba(130,248,228,0.52)';
+    c.fillStyle = spark > 0.05 ? `rgba(148,255,238,${(0.28 + spark * 0.45).toFixed(2)})` : isHover ? 'rgba(255,228,142,0.28)' : 'rgba(116,255,232,0.12)';
+    c.lineWidth = spark > 0.05 ? 2.4 : isHover ? 2.2 : 1.3;
+    c.beginPath();
+    c.ellipse(0, 0, r, r * 0.52, 0, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+
+    c.fillStyle = spark > 0.05 ? '#ffffff' : 'rgba(164,252,238,0.72)';
+    c.beginPath();
+    c.arc(0, 0, 2.6 + spark * 2.5, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+    return;
+  }
+
+  const rgb = CATEGORY_RGB[node.category];
+  const hex = CATEGORY_HEX[node.category];
+  const flash = nodeFlash.get(key) ?? 0;
+  const inRun = st.playback !== null;
+  const wasTriggered = st.playback?.triggeredNodes.has(key) ?? false;
+  const dimmed = inRun && !wasTriggered && flash <= 0;
+  const popScale = 1 + Math.sin(flash * Math.PI) * 0.36;
+  const bob = Math.sin(time * 2.4 + ring * 1.3 + slot * 0.9) * (dimmed ? 1.5 : 4.2);
+  const cy = -24 + bob;
+  const rad = (isHover || isInspect ? 22.5 : 19.5) * popScale;
+
+  if (dimmed) c.globalAlpha = 0.42;
+
+  c.strokeStyle = flash > 0.1 ? '#ffffff' : isHover || isInspect ? '#ffe89c' : `rgba(${rgb}, ${dimmed ? 0.35 : 0.78})`;
+  c.fillStyle = `rgba(${rgb}, ${dimmed ? 0.08 : 0.22 + flash * 0.4})`;
+  c.lineWidth = flash > 0.1 ? 2.8 : isHover || isInspect ? 2.2 : 1.3;
+  c.beginPath();
+  c.ellipse(0, 0, 21 * popScale, 9 * popScale, 0, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+
+  if (!dimmed) {
+    const auraR = rad * (2.0 + flash * 1.2);
+    const aura = c.createRadialGradient(0, cy, 4, 0, cy, auraR);
+    aura.addColorStop(0, flash > 0.1 ? `rgba(255,255,255,${(0.65 + flash * 0.35).toFixed(2)})` : `rgba(${rgb}, ${wasTriggered ? 0.65 : 0.48})`);
+    aura.addColorStop(0.55, `rgba(${rgb}, ${0.14 + flash * 0.32})`);
+    aura.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = aura;
+    c.beginPath();
+    c.arc(0, cy, auraR, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  c.save();
+  c.translate(0, cy);
+  c.scale(popScale, popScale);
+  if (dimmed) c.filter = 'grayscale(72%) brightness(0.58)';
+  else if (flash > 0.1) c.filter = `brightness(${(1.25 + flash * 0.85).toFixed(2)})`;
+  c.shadowColor = flash > 0.1 ? '#ffffff' : `rgba(${rgb}, ${dimmed ? 0.2 : 0.92})`;
+  c.shadowBlur = flash > 0.1 ? 20 : dimmed ? 2 : 12;
+
+  if (node.configId === 'dao_sword') {
+    for (let k = -2; k <= 2; k++) {
+      const sx = k * 7.5;
+      const sy = -4 + Math.abs(k) * 3.8 + Math.sin(time * 3 + k) * (dimmed ? 0.5 : 2);
+      c.fillStyle = k === 0 ? '#dcfff8' : '#7effe6';
+      c.beginPath();
+      c.moveTo(sx, sy - 17);
+      c.lineTo(sx + 2.8, sy + 9);
+      c.lineTo(sx, sy + 14);
+      c.lineTo(sx - 2.8, sy + 9);
+      c.closePath();
+      c.fill();
+    }
+  } else if (node.configId === 'dao_gather') {
+    c.fillStyle = 'rgba(232,250,255,0.9)';
+    for (const [ox, oy, rr] of [[-11, 4, 11], [0, -3, 14], [12, 4, 10], [1, 8, 10]]) {
+      c.beginPath();
+      c.arc(ox, oy, rr, 0, Math.PI * 2);
+      c.fill();
+    }
+  } else if (node.configId === 'dao_burst') {
+    c.save();
+    c.rotate(0.14);
+    c.fillStyle = 'rgba(255,92,44,0.9)';
+    c.strokeStyle = '#ffe284';
+    c.lineWidth = 2;
+    c.fillRect(-10, -17, 20, 33);
+    c.strokeRect(-10, -17, 20, 33);
+    c.strokeStyle = '#fff5c0';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.moveTo(1, -11);
+    c.lineTo(-4, 0);
+    c.lineTo(2, 0);
+    c.lineTo(-2, 11);
+    c.stroke();
+    c.restore();
+  } else if (node.configId === 'dao_chain') {
+    c.fillStyle = 'rgba(122,248,255,0.88)';
+    c.strokeStyle = '#fff3c4';
+    c.lineWidth = 1.8;
+    c.beginPath();
+    c.moveTo(0, -20);
+    c.lineTo(13, 0);
+    c.lineTo(0, 20);
+    c.lineTo(-13, 0);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.45)';
+    c.beginPath();
+    c.moveTo(0, -12);
+    c.lineTo(7, 0);
+    c.lineTo(0, 12);
+    c.lineTo(-7, 0);
+    c.closePath();
+    c.fill();
+  } else if (node.configId === 'dao_jump') {
+    c.strokeStyle = '#ffe48a';
+    c.lineWidth = 2.6;
+    c.beginPath();
+    c.moveTo(-8, 18);
+    c.lineTo(-8, -18);
+    c.stroke();
+    c.fillStyle = 'rgba(255,218,110,0.92)';
+    c.strokeStyle = '#fff4cc';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    c.moveTo(-7, -17);
+    c.lineTo(15, -9);
+    c.lineTo(-7, 2);
+    c.closePath();
+    c.fill();
+    c.stroke();
+  } else if (node.configId === 'dao_reverse') {
+    c.save();
+    c.rotate(time * (dimmed ? 0.2 : 1.1));
+    c.lineWidth = 2;
+    c.strokeStyle = '#d4a6ff';
+    c.beginPath();
+    c.ellipse(0, 0, 17, 8, 0.55, 0, Math.PI * 2);
+    c.stroke();
+    c.strokeStyle = '#ffe299';
+    c.beginPath();
+    c.ellipse(0, 0, 17, 8, -0.55, 0, Math.PI * 2);
+    c.stroke();
+    c.fillStyle = '#f4e4ff';
+    c.beginPath();
+    c.arc(0, 0, 4, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  } else if (node.configId === 'dao_crit') {
+    c.fillStyle = '#ffe07a';
+    c.strokeStyle = '#fff7d6';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(0, -20);
+    c.lineTo(4.5, -4.5);
+    c.lineTo(20, 0);
+    c.lineTo(4.5, 4.5);
+    c.lineTo(0, 20);
+    c.lineTo(-4.5, 4.5);
+    c.lineTo(-20, 0);
+    c.lineTo(-4.5, -4.5);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#ffffff';
+    c.beginPath();
+    c.arc(0, 0, 4.5, 0, Math.PI * 2);
+    c.fill();
+  } else {
+    c.save();
+    c.rotate(time * (dimmed ? 0.2 : 0.9));
+    c.strokeStyle = '#84ffe8';
+    c.lineWidth = 2;
+    c.setLineDash([6, 4]);
+    c.beginPath();
+    c.arc(0, 0, 16, 0, Math.PI * 2);
+    c.stroke();
+    c.setLineDash([]);
+    c.strokeStyle = '#ffe28a';
+    c.beginPath();
+    c.arc(0, 0, 8.5, 0, Math.PI * 2);
+    c.stroke();
+    c.fillStyle = '#ffffff';
+    c.beginPath();
+    c.arc(0, 0, 3.2, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+  c.restore();
+
+  c.save();
+  c.textAlign = 'center';
+  c.font = '700 11px "Noto Serif SC", serif';
+  c.fillStyle = dimmed ? '#7e9698' : hex;
+  c.fillText(`${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
+  c.restore();
+  c.restore();
+}
+
+function drawActivePulses(c: CanvasRenderingContext2D): void {
+  const pb = getBattleState().playback;
+  if (!pb || pb.done) return;
+  const tNow = pb.clock;
+  const tl = pb.timeline;
+
+  c.save();
+  for (const track of tl.pulses) {
+    if (tNow < track.birth) continue;
+    if (track.end && tNow > track.end.t + 0.16) continue;
+
+    let pos = slotPos(track.start.ring, track.start.slot);
+    let moveKind = 'step';
+    for (const mv of track.moves) {
+      if (tNow >= mv.t && tNow <= mv.t + 1) {
+        const u = tNow - mv.t;
+        const a = slotPos(mv.from.ring, mv.from.slot);
+        const b = slotPos(mv.to.ring, mv.to.slot);
+        const lift = mv.kind === 'jump' || mv.kind === 'ascend' ? Math.sin(u * Math.PI) * 58 : Math.sin(u * Math.PI) * 14;
+        pos = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - lift };
+        moveKind = mv.kind;
+        break;
+      } else if (tNow > mv.t + 1) {
+        pos = slotPos(mv.to.ring, mv.to.slot);
+      }
+    }
+
+    let tr = pb.trails.get(track.id);
+    if (!tr) {
+      tr = [];
+      pb.trails.set(track.id, tr);
+    }
+    tr.push({ x: pos.x, y: pos.y - 14 });
+    if (tr.length > 14) tr.shift();
+
+    const rgb = moveKind === 'jump' || moveKind === 'ascend'
+      ? '255,224,110'
+      : moveKind === 'split'
+        ? '108,242,255'
+        : moveKind === 'reverse'
+          ? '208,160,255'
+          : '116,255,232';
+
+    if (tr.length >= 2) {
+      c.strokeStyle = `rgba(${rgb}, 0.88)`;
+      c.lineWidth = 3.4;
+      c.lineCap = 'round';
+      c.shadowColor = `rgba(${rgb}, 1)`;
+      c.shadowBlur = 14;
+      c.beginPath();
+      tr.forEach((pt, idx) => (idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y)));
+      c.stroke();
+    }
+
+    const g = c.createRadialGradient(pos.x, pos.y - 14, 2, pos.x, pos.y - 14, 22);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.35, `rgba(${rgb}, 0.96)`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(pos.x, pos.y - 14, 22, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
+}
+
+function drawCallouts(c: CanvasRenderingContext2D): void {
+  for (const item of callouts) {
+    const progress = 1 - item.life / item.max;
+    const a = Math.min(1, (item.life / item.max) * 1.7);
+    const pop = progress < 0.18 ? 0.7 + (progress / 0.18) * 0.55 : 1.08;
+
+    c.save();
+    c.globalAlpha = a;
+    c.translate(item.x, item.y);
+    c.scale(pop, pop);
+    c.textAlign = 'center';
+
+    if (item.style === 'split') {
+      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.fillStyle = 'rgba(98,242,255,0.45)';
+      c.fillText(item.text, -7, 0);
+      c.fillText(item.text, 7, 0);
+      c.fillStyle = '#e8ffff';
+      c.shadowColor = '#38e8ff';
+      c.shadowBlur = 16;
+      c.fillText(item.text, 0, 0);
+    } else if (item.style === 'jump') {
+      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.strokeStyle = '#ff9d1c';
+      c.lineWidth = 4;
+      c.shadowColor = '#ffe47c';
+      c.shadowBlur = 20;
+      c.strokeText(item.text, 0, 0);
+      c.fillStyle = '#fff9d6';
+      c.fillText(item.text, 0, 0);
+    } else if (item.style === 'crit' || item.style === 'burst') {
+      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.strokeStyle = '#a81c08';
+      c.lineWidth = 4.5;
+      c.shadowColor = '#ff7238';
+      c.shadowBlur = 20;
+      c.strokeText(item.text, 0, 0);
+      c.fillStyle = item.color;
+      c.fillText(item.text, 0, 0);
+    } else if (item.style === 'sword') {
+      c.strokeStyle = 'rgba(128,255,232,0.85)';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(-46, -6);
+      c.lineTo(46, -12);
+      c.stroke();
+      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.shadowColor = '#56ffe0';
+      c.shadowBlur = 18;
+      c.fillStyle = '#e6fffb';
+      c.fillText(item.text, 0, 0);
+    } else if (item.style === 'reverse') {
+      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.strokeStyle = '#4a1b7a';
+      c.lineWidth = 3.5;
+      c.shadowColor = '#c88cff';
+      c.shadowBlur = 18;
+      c.strokeText(item.text, 0, 0);
+      c.fillStyle = '#f2dcff';
+      c.fillText(item.text, 0, 0);
+    } else {
+      c.font = `900 ${item.size}px "Noto Serif SC", serif`;
+      c.strokeStyle = 'rgba(4,10,14,0.92)';
+      c.lineWidth = 3.5;
+      c.strokeText(item.text, 0, 0);
+      c.fillStyle = item.color;
+      c.fillText(item.text, 0, 0);
+    }
+    c.restore();
+  }
+}
+
+export function render(): void {
+  if (!ctx) return;
+  const c = ctx;
+  const st = getBattleState();
+  const rule = currentRule();
+
+  c.save();
+  c.clearRect(0, 0, STAGE_W, STAGE_H);
+  if (shake > 0.2) c.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+  const cx = STAGE_W * 0.5;
+  const cy = STAGE_H * 0.56;
+  c.translate(cx + st.camera.panX, cy);
+  c.scale(st.camera.zoom, st.camera.zoom);
+  c.translate(-cx, -cy);
+
+  if (bgImg.complete && bgImg.naturalWidth > 0) c.drawImage(bgImg, 0, 0, STAGE_W, STAGE_H);
+  c.fillStyle = 'rgba(10, 18, 24, 0.22)';
+  c.fillRect(0, 0, STAGE_W, STAGE_H);
+
+  const foeImg = foeImgs[rule.foeArt];
+  if (foeImg && foeImg.complete && foeImg.naturalWidth > 0) {
+    const fw = foeImg.naturalWidth * 0.4;
+    const fh = foeImg.naturalHeight * 0.4;
+    const aura = c.createRadialGradient(FOE_POS.x, FOE_POS.y, 12, FOE_POS.x, FOE_POS.y, 118);
+    aura.addColorStop(0, 'rgba(215, 28, 38, 0.48)');
+    aura.addColorStop(0.6, 'rgba(130, 12, 24, 0.22)');
+    aura.addColorStop(1, 'rgba(130, 12, 24, 0)');
+    c.fillStyle = aura;
+    c.beginPath();
+    c.arc(FOE_POS.x, FOE_POS.y, 118, 0, Math.PI * 2);
+    c.fill();
+
+    c.save();
+    if (foeHit > 0.15) c.filter = `brightness(${1 + foeHit * 1.4}) hue-rotate(${rule.foeHue}deg)`;
+    else if (rule.foeHue) c.filter = `hue-rotate(${rule.foeHue}deg)`;
+    c.drawImage(foeImg, FOE_POS.x - fw / 2 + foeHit * 16, FOE_POS.y - fh * 0.56 + Math.sin(time * 2) * 4, fw, fh);
+    c.restore();
+  }
+
+  drawFloatingStarRings(c);
+  drawCondensedCore(c);
+  drawPreviewPaths(c);
+
+  for (const bm of beams) {
+    const a = Math.max(0, bm.life / bm.max);
+    c.save();
+    const g = c.createLinearGradient(bm.x, bm.y, bm.x, bm.y - 160);
+    g.addColorStop(0, `rgba(${bm.rgb}, ${(a * 0.85).toFixed(2)})`);
+    g.addColorStop(1, `rgba(${bm.rgb}, 0)`);
+    c.fillStyle = g;
+    c.fillRect(bm.x - 14 * a, bm.y - 160, 28 * a, 160);
+    c.restore();
+  }
+
+  const nodes: { r: number; s: number; y: number; node: DaoRhyme | null }[] = [];
+  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });
+    }
+  }
+  nodes.sort((a, b) => a.y - b.y);
+  for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
+
+  drawActivePulses(c);
+  for (const w of ripples) {
+    const a = Math.max(0, w.life / w.max);
+    c.save();
+    c.strokeStyle = `rgba(${w.rgb}, ${a.toFixed(3)})`;
+    c.lineWidth = 2.6 * a + 1;
+    c.beginPath();
+    c.ellipse(w.x, w.y, w.r, w.r * RING_RATIO, 0, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+  for (const v of volleys) {
+    if (v.trail.length < 2) continue;
+    c.save();
+    c.strokeStyle = `rgba(${v.rgb}, 0.92)`;
+    c.lineWidth = v.kind === 'sword' ? 3.8 : 7.5;
+    c.lineCap = 'round';
+    c.shadowColor = `rgba(${v.rgb}, 1)`;
+    c.shadowBlur = 16;
+    c.beginPath();
+    v.trail.forEach((pt, idx) => (idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y)));
+    c.stroke();
+    const head = v.trail[v.trail.length - 1];
+    c.fillStyle = '#ffffff';
+    c.beginPath();
+    c.arc(head.x, head.y, v.kind === 'sword' ? 4.2 : 8, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+  for (const b of bolts) {
+    const a = Math.max(0, b.life / b.max);
+    c.save();
+    c.strokeStyle = `rgba(${b.rgb}, ${a.toFixed(3)})`;
+    c.lineWidth = 4.2;
+    c.shadowColor = `rgba(${b.rgb}, 1)`;
+    c.shadowBlur = 18;
+    c.beginPath();
+    b.pts.forEach((pt, idx) => (idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y)));
+    c.stroke();
+    c.restore();
+  }
+
+  drawCallouts(c);
+  for (const m of motes) {
+    const a = 0.22 + 0.35 * Math.sin(time * 2 + m.p);
+    c.fillStyle = `rgba(${m.rgb},${a.toFixed(3)})`;
+    c.beginPath();
+    c.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
+}
