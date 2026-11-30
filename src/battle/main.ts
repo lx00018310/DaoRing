@@ -85,9 +85,7 @@ bindCanvasInput(canvas, {
 });
 
 $('btn-run').addEventListener('click', onRunClick);
-$('btn-zoom').addEventListener('click', () => {
-  setZoom(!getBattleState().camera.isZoomedIn, updateZoomButtonLabel);
-});
+$('btn-zoom').addEventListener('click', () => setZoom(!getBattleState().camera.isZoomedIn, updateZoomButtonLabel));
 $('btn-fuse').addEventListener('click', () => {
   const upgraded = applyTripleFusion();
   if (!upgraded) return;
@@ -107,8 +105,7 @@ jumpSelect.addEventListener('change', () => {
   if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关：前 ${rule.lockedRings} 环已凝聚为「${rule.coreName}」（不可更改）`);
 });
 $('btn-mute').addEventListener('click', (e) => {
-  const muted = sound.toggleMute();
-  (e.currentTarget as HTMLButtonElement).textContent = muted ? '🔇 静音' : '🔊 音效';
+  (e.currentTarget as HTMLButtonElement).textContent = sound.toggleMute() ? '🔇 静音' : '🔊 音效';
 });
 $('btn-talent').addEventListener('click', openTalentModal);
 $('btn-ledger').addEventListener('click', toggleLedgerDrawer);

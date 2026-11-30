@@ -1,5 +1,32 @@
 # DaoRing 更新日志
 
+## 2026-11-30 · v0.5 斗法场景数值膨胀、主角演出与构图重构
+
+### Phase 0 · 代码体检与模块拆分
+- 清理 8 个无引用的旧实验与废弃模块（`scene.ts`、`session.ts`、`geometry.ts`、`battleConfig.ts`、`daoArts.ts`、`daoArtEngine.ts`、`daoArtScene.ts`、`balatroShader.ts`）及 `tests/daoArts.test.ts`；保留教学关 `src/main.ts` 仍在使用的 `orbJuice.ts`。
+- 从 `daoArts.ts` 提取道韵意象与国漫招式命名素材迁移至 `src/battle/heroArts.ts`。
+- 将原 60KB 的 `src/battle/main.ts` 按职责拆分为 `state.ts`、`render.ts`、`input.ts`、`hud.ts` 与瘦身入口 `main.ts`（< 150 行），重写 `tests/battle.test.ts` 保留时间轴 600 随机阵盘一致性与敌方特写校验。
+
+### Phase 1 · 数值膨胀与跨局成长
+- HUD 新增永不清零的「本世总修为」累计数字，带 `requestAnimationFrame` 滚动动画与跨越 1万/10万/100万/1000万 门槛金色放大强调。
+- 新增可收起/展开的「周天连携账本」抽屉，逐枪记录每步 `+` / `×` / 释放来源与最终汇总。
+- 正式接入 `src/karma.ts`、`src/storage.ts`、`karma_talents.json` 与 `relics.json`：开局读取天赋加成、大境界突破（筑基/金丹/元婴/化神）弹出灵宝三选一并真实传入 `simulateBoardTick`、单局飞升/陨落结算功德并开放「参悟天赋」面板。
+- 扩展 `daoVisual.ts` 的 `formatQi()` 支持「万亿」量级与非有限值保护。
+
+### Phase 2 · 主角演出与连携叠加系统
+- 新增 21:9 国漫风主角出招特写图 `public/assets/battle/cutin_hero.webp`，并在 `heroArts.ts` 定义全部 8 种道韵对应的招式名与配色。
+- 新增 `src/battle/combo.ts` 实现 `resolveReleaseTier()`（1 档 8 剑 / 2 档 12 剑金光强化 / 3 档封顶 18 剑 + 主角 21:9 特写 + 泛白闪光 + 0.4× 慢动作）与非释放类触发次数递增放大及节点 `×N` 连击角标。
+- 新增屏幕右上角格斗风格「连击计数器」UI，随连击数动态放大变色（白 → 金 → 赤红），3 连以上显示「连携终结！」。
+- `render.ts` 接入独立主角立绘层 `hero_cultivator.webp`，支持呼吸动画与出招发光/高光反馈。
+
+### Phase 3 · 阵盘与主角构图对齐
+- 新增 `src/battle/layout.ts` 定义主角锚点 `HERO_ANCHOR` 并以相对偏移推导阵盘中心 `RING_CX`/`RING_CY`，三环全展开完整落于 1600×900 安全区且不遮挡主角面部。
+- 新增 0.38s 缓出「法阵从主角身前升起/展开」开场动效与青金气机牵引丝，仅在点击「周天」运转瞬间触发。
+
+### 验证
+- `npm test` 通过，15 个测试文件共 72 项测试（新增 `battleProgress.test.ts`、`combo.test.ts`、`layout.test.ts`、`regression12.test.ts`）。
+- `npm run build` 通过（`tsc --noEmit` + Vite 双入口构建 `index.html` 与 `battle.html`）。
+
 ## 2026-11-24 · 演武巨殿后肩视角与敌方招式特写
 
 ### 场景与阵盘
