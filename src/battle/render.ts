@@ -76,6 +76,11 @@ bgImg.src = 'assets/battle/bg_martial_plaza_ots.webp';
 const heroImg = new Image();
 heroImg.src = 'assets/battle/hero_cultivator.webp';
 
+/** 主角图层在舞台坐标中的落脚点（取代此前分散在渲染逻辑各处的裸数字），
+ *  气机丝、足前法印与主角图层本身统一引用这一组常量，避免互相失联 */
+const HERO_FOOT_X = 248;
+const HERO_FOOT_Y = 695;
+
 function loadImg(src: string): HTMLImageElement {
   const i = new Image();
   i.src = src;
@@ -1058,13 +1063,19 @@ export function render(): void {
     c.scale(Math.max(0.08, riseEase), Math.max(0.08, riseEase));
     c.translate(-RING_CX, -RING_CY);
   }
-  // 运转或升起时，从主角剑诀锚点牵引一道青金气机丝接入阵心
-  if (riseActive || st.playback) {
+  // 青金气机丝：常驻连接主角剑诀锚点与阵心，而非仅在运转瞬间才出现。
+  // 布阵静候时转为低调的呼吸气息，运转/升起时转明亮粗壮——确保阵盘在任何时刻
+  // 视觉上都「从主角身前引出」，不会变成一个与主角构图无关的悬浮装饰。
+  {
+    const active = riseActive || !!st.playback;
+    const restPulse = 0.4 + Math.sin(time * 1.1) * 0.12;
+    const headAlpha = active ? 0.72 : restPulse;
+    const tailAlpha = active ? 0.18 : restPulse * 0.55;
     const tetherG = c.createLinearGradient(HERO_ANCHOR.x, HERO_ANCHOR.y, RING_CX, RING_CY);
-    tetherG.addColorStop(0, 'rgba(134, 255, 232, 0.72)');
-    tetherG.addColorStop(1, 'rgba(255, 222, 126, 0.18)');
+    tetherG.addColorStop(0, `rgba(134, 255, 232, ${headAlpha.toFixed(2)})`);
+    tetherG.addColorStop(1, `rgba(255, 222, 126, ${tailAlpha.toFixed(2)})`);
     c.strokeStyle = tetherG;
-    c.lineWidth = 2.4;
+    c.lineWidth = active ? 2.4 : 1.8;
     c.beginPath();
     c.moveTo(HERO_ANCHOR.x, HERO_ANCHOR.y);
     c.quadraticCurveTo((HERO_ANCHOR.x + RING_CX) * 0.5, HERO_ANCHOR.y - 42, RING_CX - BASE_R, RING_CY);
@@ -1142,8 +1153,8 @@ export function render(): void {
     const breath = 1 + Math.sin(time * 1.6) * 0.006;
     const hw = 430 * breath;
     const hh = (heroImg.naturalHeight / heroImg.naturalWidth) * hw;
-    const hx = 248;
-    const hy = 695;
+    const hx = HERO_FOOT_X;
+    const hy = HERO_FOOT_Y;
     c.save();
     if (heroCastGlow > 0.05) {
       const glowRgb = heroCastTier >= 2 ? '255,222,126' : '112,252,226';
@@ -1159,6 +1170,21 @@ export function render(): void {
       }
     }
     c.drawImage(heroImg, hx - hw * 0.5, hy - hh * 0.55, hw, hh);
+    c.restore();
+
+    // 主角足前引气法印：与阵心同频呼吸，叠在主角图层之上，进一步将法阵
+    // 视觉上锚定在主角身前（放在 heroImg 绘制之后，避免被她的衣摆遮住）
+    const sigilPulse = 0.5 + Math.sin(time * 1.6) * 0.5;
+    c.save();
+    c.translate(hx, hy + hh * 0.18);
+    c.strokeStyle = `rgba(134, 255, 232, ${(0.4 + sigilPulse * 0.3).toFixed(2)})`;
+    c.lineWidth = 1.8;
+    c.beginPath();
+    c.ellipse(0, 0, 58, 16, 0, 0, Math.PI * 2);
+    c.stroke();
+    c.beginPath();
+    c.ellipse(0, 0, 40, 11, 0, 0, Math.PI * 2);
+    c.stroke();
     c.restore();
   }
 
