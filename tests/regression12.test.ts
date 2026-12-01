@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDao } from '../src/config';
+import { simulateBoardTick } from '../src/engine';
+import { createTwelveRingBoard } from '../src/battle/twelveStages';
 import { upgradeTalent } from '../src/karma';
 import { createDefaultKarmaProfile, loadKarmaProfile, saveKarmaProfile } from '../src/storage';
 import { resolveReleaseTier } from '../src/battle/combo';
@@ -95,5 +97,26 @@ describe('Phase 4 — 十二关全量回归（灵宝时机、3连携终结、飞
     expect(loadKarmaProfile().totalRuns).toBe(2);
 
     saveKarmaProfile(createDefaultKarmaProfile());
+  });
+
+  it('周天全环模式：空 3 环必走完每环一周天并逐层升维；环中释放道韵不中断后续传导与升维', () => {
+    const empty3 = createTwelveRingBoard(3);
+    const simEmpty = simulateBoardTick(empty3, () => 0.5, { fullCycleMode: true });
+    const ascends = simEmpty.logs.filter((l) => l.action === 'AUTO_ASCEND');
+    expect(ascends.length).toBe(2);
+    expect(ascends[0].toRing).toBe(1);
+    expect(ascends[0].toSlot).toBe(0);
+    expect(ascends[1].toRing).toBe(2);
+    expect(ascends[1].toSlot).toBe(0);
+
+    const b = createTwelveRingBoard(2);
+    b[0].slots[2] = createDao('dao_sword', 1, 's0');
+    b[1].slots[1] = createDao('dao_gather', 1, 'g1');
+    b[1].slots[4] = createDao('dao_burst', 1, 'b1');
+    const sim = simulateBoardTick(b, () => 0.99, { fullCycleMode: true });
+    expect(sim.releasedCount).toBe(2);
+    expect(sim.logs.some((l) => l.action === 'AUTO_ASCEND' && l.toRing === 1)).toBe(true);
+    expect(sim.logs.some((l) => l.action === 'AMPLIFY' && l.ringIdx === 1)).toBe(true);
+    expect(sim.logs.some((l) => l.action === 'RELEASE' && l.ringIdx === 1)).toBe(true);
   });
 });

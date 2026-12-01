@@ -72,14 +72,9 @@ interface AscendBeam {
 
 let ctx: CanvasRenderingContext2D | null = null;
 const bgImg = new Image();
-bgImg.src = 'assets/battle/bg_martial_plaza_ots.webp';
+bgImg.src = 'assets/battle/bg_martial_plaza.webp';
 const heroImg = new Image();
-heroImg.src = 'assets/battle/hero_cultivator.webp';
-
-/** 主角图层在舞台坐标中的落脚点（取代此前分散在渲染逻辑各处的裸数字），
- *  气机丝、足前法印与主角图层本身统一引用这一组常量，避免互相失联 */
-const HERO_FOOT_X = 248;
-const HERO_FOOT_Y = 695;
+heroImg.src = 'assets/battle/hero_ots.webp';
 
 function loadImg(src: string): HTMLImageElement {
   const i = new Image();
@@ -1148,43 +1143,29 @@ export function render(): void {
     c.restore();
   }
 
-  // 独立主角图层（带轻微呼吸缩放与连携出招发光/泛白反馈）
+  // 独立主角图层（从原演武巨殿底图精抠出的后肩主角 hero_ots.webp，配合无主角底图零重叠）
   if (heroImg.complete && heroImg.naturalWidth > 0) {
     const breath = 1 + Math.sin(time * 1.6) * 0.006;
-    const hw = 430 * breath;
-    const hh = (heroImg.naturalHeight / heroImg.naturalWidth) * hw;
-    const hx = HERO_FOOT_X;
-    const hy = HERO_FOOT_Y;
+    const pivotX = 340;
+    const pivotY = STAGE_H;
     c.save();
     if (heroCastGlow > 0.05) {
       const glowRgb = heroCastTier >= 2 ? '255,222,126' : '112,252,226';
-      const hg = c.createRadialGradient(hx + 35, hy - 70, 20, hx + 35, hy - 70, 195);
-      hg.addColorStop(0, `rgba(${glowRgb}, ${(heroCastGlow * 0.55).toFixed(2)})`);
+      const hg = c.createRadialGradient(360, 620, 24, 360, 620, 240);
+      hg.addColorStop(0, `rgba(${glowRgb}, ${(heroCastGlow * 0.52).toFixed(2)})`);
       hg.addColorStop(1, `rgba(${glowRgb}, 0)`);
       c.fillStyle = hg;
       c.beginPath();
-      c.arc(hx + 35, hy - 70, 195, 0, Math.PI * 2);
+      c.arc(360, 620, 240, 0, Math.PI * 2);
       c.fill();
       if (heroCastTier === 3) {
         c.filter = `brightness(${(1 + heroCastGlow * 1.15).toFixed(2)})`;
       }
     }
-    c.drawImage(heroImg, hx - hw * 0.5, hy - hh * 0.55, hw, hh);
-    c.restore();
-
-    // 主角足前引气法印：与阵心同频呼吸，叠在主角图层之上，进一步将法阵
-    // 视觉上锚定在主角身前（放在 heroImg 绘制之后，避免被她的衣摆遮住）
-    const sigilPulse = 0.5 + Math.sin(time * 1.6) * 0.5;
-    c.save();
-    c.translate(hx, hy + hh * 0.18);
-    c.strokeStyle = `rgba(134, 255, 232, ${(0.4 + sigilPulse * 0.3).toFixed(2)})`;
-    c.lineWidth = 1.8;
-    c.beginPath();
-    c.ellipse(0, 0, 58, 16, 0, 0, Math.PI * 2);
-    c.stroke();
-    c.beginPath();
-    c.ellipse(0, 0, 40, 11, 0, 0, Math.PI * 2);
-    c.stroke();
+    c.translate(pivotX, pivotY);
+    c.scale(breath, breath);
+    c.translate(-pivotX, -pivotY);
+    c.drawImage(heroImg, 0, 0, STAGE_W, STAGE_H);
     c.restore();
   }
 

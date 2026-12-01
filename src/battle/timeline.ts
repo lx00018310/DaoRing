@@ -143,6 +143,7 @@ export function buildTimeline(
         const from = fromOf(entry);
         const to = toOf(entry);
         if (from && to) {
+          track.end = undefined;
           track.moves.push({ t, from, to, kind: entry.action === 'AUTO_ASCEND' ? 'ascend' : 'step' });
           clocks.set(entry.pulseId, t + 1);
         }
@@ -156,6 +157,7 @@ export function buildTimeline(
         setPower(track, t, base, power.multiplier);
         beat('jump', `升维 · 基础气 +${entry.baseQiDelta ?? 0}`, from ?? here);
         if (from && to) {
+          track.end = undefined;
           track.moves.push({ t, from, to, kind: 'jump' });
           clocks.set(entry.pulseId, t + 1);
         }

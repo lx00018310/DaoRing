@@ -30,6 +30,8 @@ type Rng = () => number;
 export interface SimulationOptions {
   relics?: string[];
   tribulation?: TribulationConfig | null;
+  /** 周天全环模式：每环必走完一周天，回到起点若有上一环自动升维，释放道韵不中断传导 */
+  fullCycleMode?: boolean;
 }
 
 /** 汇总所装配灵宝的加成系数 */
@@ -117,8 +119,13 @@ export function simulateBoardTick(
     });
   };
 
+  const fullCycle = !!options.fullCycleMode;
   const unlockedRings = board.filter((r) => r.unlocked).length;
-  const activeQueue: EnergyPulse[] = [makeInitialPulse(relicMods, trib)];
+  const initPulse = makeInitialPulse(relicMods, trib);
+  if (fullCycle) {
+    initPulse.ttl = Math.max(initPulse.ttl, unlockedRings * 18 + 32);
+  }
+  const activeQueue: EnergyPulse[] = [initPulse];
   let totalSpawned = 1;
   let turnQiGenerated = 0;
   let releasedCount = 0;
@@ -159,7 +166,8 @@ export function simulateBoardTick(
         case 'RELEASE_SWORD': {
           let factor = (params.releaseFactor ?? 1) + (relicMods.releaseFactorBonus ?? 0);
           if (cfg.effect === 'RELEASE_SWORD') {
-            factor *= 1 + (params.ttlBonusFactor ?? 0) * pulse.ttl;
+            const effTtl = fullCycle ? Math.min(pulse.ttl, BOARD.initialTtl + (relicMods.ttlBonus ?? 0)) : pulse.ttl;
+            factor *= 1 + (params.ttlBonusFactor ?? 0) * effTtl;
           }
           // 极尽升华连携：上一步若是增幅，释放系数额外 +0.2
           if (pulse.lastCategory === 'AMPLIFY') {
@@ -184,7 +192,8 @@ export function simulateBoardTick(
             `${node.name}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
             { qiDelta: qi },
           );
-          continue; // 能量束终结
+          if (fullCycle) break; // 全环模式下释放后继续走完本环并升维
+          continue; // 经典模式能量束终结
         }
 
         // ---- 增幅类 ----
@@ -353,7 +362,7 @@ export function simulateBoardTick(
       if (pulse.stepsInCurrentRing >= currentRing.maxSlots) {
         if (pulse.ringIdx + 1 < unlockedRings) {
           const nextRing = board[pulse.ringIdx + 1];
-          pulse.slotIdx = Math.floor((pulse.slotIdx * nextRing.maxSlots) / currentRing.maxSlots);
+          pulse.slotIdx = fullCycle ? 0 : Math.floor((pulse.slotIdx * nextRing.maxSlots) / currentRing.maxSlots);
           pulse.ringIdx += 1;
           pulse.stepsInCurrentRing = 0;
           pulse.jumpCount += 1;
@@ -376,6 +385,10 @@ export function simulateBoardTick(
               toSlot: pulse.slotIdx,
             });
           }
+        } else if (fullCycle) {
+          expiredCount += 1;
+          log(pulse, 'EXPIRE', '周天全环圆满归元');
+          continue;
         } else {
           pulse.slotIdx = (pulse.slotIdx + 1) % currentRing.maxSlots;
           log(pulse, 'OUTER_LOOP', `最外环巡航→Slot${pulse.slotIdx}`, {

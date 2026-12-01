@@ -415,7 +415,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   ledger = [];
   lastTurnSummary = null;
 
-  const sim = simulateBoardTick(board, rng, { relics: [...relics] });
+  const sim = simulateBoardTick(board, rng, { relics: [...relics], fullCycleMode: true });
   const timeline = buildTimeline(sim.logs, BOARD.initialBaseQi, BOARD.initialMultiplier);
   playback = {
     timeline,
