@@ -137,8 +137,8 @@ describe('主动技能蓄势暂存、漫画高潮齐射与道途秘匣奖励', (
         onEmptyConduit: () => {},
         onBeat: () => {},
         onAttackBuffered: () => { bufferedCalls += 1; },
-        onClimaxStart: (attacks) => { climaxAttacks = attacks.length; },
-        onSalvoFire: (attacks, totalQi) => {
+        onPlayerClimaxStart: (attacks) => { climaxAttacks = attacks.length; },
+        onPlayerSalvoFire: (attacks, totalQi) => {
           salvoAttacks = attacks.length;
           salvoTotal = totalQi;
         },

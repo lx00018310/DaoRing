@@ -233,12 +233,14 @@ export interface SimulationLogEntry {
   toSlot?: number;
   spawnedPulseIds?: string[];
   spawnedSlots?: number[];
+  spawnedPower?: Pick<EnergyPulse, 'baseQi' | 'multiplier'>;
   baseQiDelta?: number;
   multiplierDelta?: number;
   releaseFactorDelta?: number;
   ttlDelta?: number;
   critFactor?: number;
   isCrit?: boolean;
+  critMultiplierDelta?: number;
   jumpMultFactor?: number;
 }
 

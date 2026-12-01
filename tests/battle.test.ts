@@ -19,6 +19,7 @@ import {
   type FoeArt,
 } from '../src/battle/foes';
 import { buildTimeline, pulseStateAt, type SlotRef } from '../src/battle/timeline';
+import { createTwelveRingBoard } from '../src/battle/twelveStages';
 
 /** 可复现的伪随机源 */
 function seeded(seed: number): () => number {
@@ -122,6 +123,25 @@ describe('斗法演出时间轴：只消费引擎日志', () => {
     const tl = buildTimeline(sim.logs);
     expect(tl.totalQi).toBe(sim.turnQiGenerated);
     expect(tl.tickLimited).toBe(true);
+  });
+
+  it('全环演出还原暴击与升维的加法倍率以及分光余影实际属性', () => {
+    const board = createTwelveRingBoard(2);
+    board[0].slots[0] = createDao('dao_gather', 1, 'full_gather');
+    board[0].slots[1] = createDao('dao_crit', 1, 'full_crit');
+    board[0].slots[2] = createDao('dao_chain', 1, 'full_chain');
+    board[0].slots[3] = createDao('dao_jump', 1, 'full_jump');
+    board[1].slots[4] = createDao('dao_burst', 1, 'full_burst');
+    const sim = simulateBoardTick(board, () => 0, { fullCycleMode: true });
+    const tl = buildTimeline(sim.logs);
+    const main = tl.pulses.find((pulse) => pulse.id === 'P0')!;
+    const child = tl.pulses.find((pulse) => pulse.id === 'P1')!;
+
+    expect(pulseStateAt(main, 1)?.power.multiplier).toBeCloseTo(2.47);
+    expect(child.power[0]).toMatchObject({ baseQi: 15, multiplier: 1.61 });
+    expect(pulseStateAt(main, 3)?.power).toMatchObject({ baseQi: 45 });
+    expect(pulseStateAt(main, 3)?.power.multiplier).toBeCloseTo(3.02);
+    expect(tl.totalQi).toBe(sim.turnQiGenerated);
   });
 });
 

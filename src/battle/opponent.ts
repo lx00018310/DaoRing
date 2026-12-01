@@ -166,13 +166,13 @@ export function generateOpponent(
     fullCycleMode: true,
     treasureMods: evaluation.modifiers,
   });
-  // 关卡平滑曲线护栏：保留不同魔修之间的强弱波动（普通 0.75x~1.25x，天胡魔头 1.25x~1.55x），绝不出现亿万级死局
-  const rawPower = Math.max(24, previewSim.turnQiGenerated);
-  const targetRef = Math.max(45, Math.round(rule.threshold * (stageIndex === 0 ? 0.85 : 0.72)));
+  // 保留阵盘强弱波动，避免单个随机阵盘把本关威压压低或抬高太多。
+  const rawPower = Math.max(18, previewSim.turnQiGenerated);
+  const targetRef = rule.foePowerTarget;
   const minBand = Math.round(targetRef * (isHighRollBoss ? 1.15 : 0.75));
   const maxBand = Math.round(targetRef * (isHighRollBoss ? 1.55 : 1.25));
   const clampedPower = Math.max(minBand, Math.min(maxBand, rawPower));
-  const powerScale = Number((clampedPower / rawPower).toFixed(4));
+  const powerScale = clampedPower / rawPower;
   const estimatedPower = clampedPower;
 
   // 魔修修为（血条）约等于 1.1~1.5 轮基准威压，确保 1~2 回合紧凑分胜负

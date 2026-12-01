@@ -3,13 +3,12 @@
 // （已移除参悟天赋面板与连携账本）
 // ============================================================
 import { BOARD, getRelicConfig } from '../config';
-import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVisual';
+import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, describeBattleDao, formatQi, shortName } from './daoVisual';
 import { FOE_CUTIN_FILES, FOE_CUTIN_STYLE } from './foes';
 import { getHeroArtStyle } from './heroArts';
-import { artifactSvg, triggerFoeCounterFx } from './render';
+import { artifactSvg } from './render';
 import { sfx } from './sfx';
 import {
-  applyFoeCounterDamage,
   buyExtraLootTreasure,
   buyLootCharmUpgrade,
   buyLootMysteryTreasure,
@@ -111,7 +110,7 @@ export function updateHud(base: number, mult: number, total: number): void {
   const cultPct = Math.max(0, Math.min(100, (st.cultivation / Math.max(1, st.maxQi)) * 100));
   $('qi-fill').style.width = `${cultPct.toFixed(1)}%`;
   $('qi-txt').textContent = `${formatQi(st.cultivation)}`;
-  const turnSpend = Math.round(rule.turnCost * 0.5);
+  const turnSpend = Math.min(rule.turnCost, Math.max(0, st.cultivation - 1));
   $('cost-txt').textContent = `运阵耗 ${turnSpend}`;
 
   // 我方天材地宝 + 激活标签羁绊 + 本命仙宝
@@ -157,7 +156,8 @@ export function updateHud(base: number, mult: number, total: number): void {
   $('th-txt').textContent = `魔修修为 ${formatQi(foe.cultivation)}/${formatQi(foe.maxCultivation)}`;
   const foePct = Math.max(0, Math.min(100, (foe.cultivation / Math.max(1, foe.maxCultivation)) * 100));
   $('foe-fill').style.width = `${foePct.toFixed(1)}%`;
-  $('foe-ring-badge').textContent = `领先 1 环 · ${foe.unlockedRings} 环 · 估威 ${formatQi(foe.estimatedPower)}`;
+  const ringLead = foe.unlockedRings > rule.unlockedRings ? '领先 1 环' : '双方同环';
+  $('foe-ring-badge').textContent = `${ringLead} · ${foe.unlockedRings} 环 · 估威 ${formatQi(foe.estimatedPower)}`;
 
   const foeTrBar = $('foe-treasures-bar');
   foeTrBar.replaceChildren(
@@ -176,29 +176,33 @@ ${t.description}`
     }),
   );
 
-  $('calc-base').textContent = formatQi(base);
-  $('calc-mult').textContent = `×${mult.toFixed(2)}`;
-  $('total-qi').textContent = formatQi(total);
+  updateBattleScore(base, mult, total);
 
   const drainPct = Math.round(Math.min(60, (0.35 + (ev.modifiers.drainRatioBonus ?? 0)) * 100));
   const activeSlots = rule.activeRingCount * SLOTS_PER_RING;
-  $('window-tip').textContent = `活跃 ${rule.activeRingCount} 环（${activeSlots} 位）· 胜出吸纳魔修 ${drainPct}% 修为 · 修为兼作坊市货币`;
+  $('window-tip').textContent = `活跃 ${rule.activeRingCount} 环（${activeSlots} 位）· 先攻吸纳实际伤害的 ${drainPct}% · 魔修存活则反攻`;
 
   const locked = !!st.playback || st.runStatus !== 'PLAYING';
   $<HTMLButtonElement>('btn-run').disabled = locked;
   $<HTMLButtonElement>('btn-fuse').disabled = locked || !findTripleFusion();
   $<HTMLButtonElement>('btn-autofill').disabled = locked || st.hand.length === 0;
-  $<HTMLButtonElement>('btn-spy').disabled = !!st.playback;
+  $<HTMLButtonElement>('btn-spy').disabled = locked;
   const fleeBtn = $<HTMLButtonElement>('btn-flee');
-  fleeBtn.textContent = `💨 遁走(-${st.fleeCost}修为)`;
+  fleeBtn.textContent = `💨 遁走(-${formatQi(st.fleeCost)}修为)`;
   fleeBtn.disabled = locked || st.cultivation <= st.fleeCost;
+}
+
+export function updateBattleScore(base: number, mult: number, total: number): void {
+  $('calc-base').textContent = formatQi(base);
+  $('calc-mult').textContent = `×${mult.toFixed(2)}`;
+  $('total-qi').textContent = formatQi(total);
 }
 
 export function renderHand(): void {
   const st = getBattleState();
   const handEl = $('hand');
   if (st.hand.length === 0) {
-    handEl.innerHTML = '<span style="font-size:13px;color:#9cc4c0;padding:0 12px;">手牌已空 · 可点击阵中道韵收回，或直接运转周天</span>';
+    handEl.innerHTML = '<span style="font-size:13px;color:#9cc4c0;padding:0 12px;">手牌已空 · 可连续点击同一阵眼收回道韵，或直接运转周天</span>';
     updateHud(Number($('calc-base').textContent) || 10, 1.0, 0);
     return;
   }
@@ -214,7 +218,8 @@ export function renderHand(): void {
         <span class="lv">${ROMAN[card.level] ?? card.level}</span>
         <span class="nm">${shortName(card)}</span>
       `;
-      b.title = `${card.name} ${ROMAN[card.level]}阶：${card.description}`;
+      const description = describeBattleDao(card);
+      b.title = `${card.name} ${ROMAN[card.level]}阶：${description}`;
       b.onclick = () => {
         const cur = getBattleState();
         if (cur.playback || cur.runStatus !== 'PLAYING') return;
@@ -226,7 +231,7 @@ export function renderHand(): void {
           setSelectedCardUid(card.uid);
           setInspectedSlot(null);
           sfx.chime(1);
-          setHint(`已执 <b style="color:${CATEGORY_HEX[card.category]}">${card.name}</b>（${card.description}）· 点击星位布入。`);
+          setHint(`已执 <b style="color:${CATEGORY_HEX[card.category]}">${card.name}</b>（${description}）· 点击星位布入。`);
         }
         renderHand();
       };
@@ -242,6 +247,7 @@ export function openSpyModal(): void {
   const st = getBattleState();
   const foe = st.opponent;
   const modalEl = $('modal');
+  if (st.playback || st.runStatus !== 'PLAYING' || !modalEl.hidden) return;
 
   const trHtml = foe.treasures
     .map((id) => {
@@ -283,7 +289,7 @@ export function openSpyModal(): void {
         <button type="button" class="primary-btn" id="btn-close-spy" style="margin-top:0;">收回神识</button>
       </div>
       <div style="font-size:13px;color:#a8d0cc;">
-        对称高一环魔修（共 <b>${foe.unlockedRings}</b> 环）· 当前修为 <b>${formatQi(foe.cultivation)}</b> · 预估单轮威压 <b>${formatQi(foe.estimatedPower)}</b>
+        魔修阵盘（共 <b>${foe.unlockedRings}</b> 环）· 当前修为 <b>${formatQi(foe.cultivation)}</b> · 预估单轮威压 <b>${formatQi(foe.estimatedPower)}</b>
       </div>
       ${forgedBanner}
       <div class="loot-sec-title">一、魔修携带的天材地宝（斩杀后可直接掠夺）</div>
@@ -318,7 +324,11 @@ export function openRewardModal(): void {
       return;
     }
 
-    const foeTrCards = loot.foeTreasureOptions
+    const foeTrCards = loot.foeTreasureOptions.length === 0
+      ? `<button type="button" class="loot-card" data-free-tr="" ${loot.claimedFreeDaos ? 'disabled' : ''}>
+          ${loot.claimedFreeDaos ? '✓ 道韵已领取' : '魔修没有可新增的天材地宝，领取道韵 →'}
+        </button>`
+      : loot.foeTreasureOptions
       .map((id) => {
         const t = getTreasureConfig(id);
         const craft = findCraftableRecipesForCandidate(st.treasures, id);
@@ -359,40 +369,40 @@ export function openRewardModal(): void {
           <span class="core-badge" style="font-size:14px;padding:4px 14px;">当前可用修为：<b>${formatQi(st.cultivation)}</b></span>
         </div>
         <div style="font-size:13px;color:#a8d0cc;">
-          下一关：<b>${nextRule.stageTitle}</b> · 解锁新环 <b>9 个道韵位</b> · 选完免费天材地宝即可踏入下一关（也可压修为加购）
+          下一关：<b>${nextRule.stageTitle}</b> · 解锁新环 <b>9 个道韵位</b>
         </div>
         ${nextRule.condenseNotice ? `<div class="modal-banner">✦ ${nextRule.condenseNotice}</div>` : ''}
 
-        <div class="loot-sec-title">一、免费杀人夺宝（任选 1 件魔修天材地宝，并同时掠夺下方 ${loot.freeDaos.length} 枚魔修道韵）</div>
+        <div class="loot-sec-title">一、免费夺宝（${loot.foeTreasureOptions.length > 0 ? '任选 1 件魔修天材地宝，' : ''}领取 ${loot.freeDaos.length} 枚魔修道韵）</div>
         <div class="loot-grid">${foeTrCards}</div>
         <div class="loot-daos-strip">${daoStrip}</div>
 
         <div class="loot-sec-title">二、修为坊市（可选压血加购 · 始终保留至少 1 点修为）</div>
         <div class="shop-grid">
-          <button type="button" class="shop-card" id="shop-extra" ${!loot.claimedFreeTreasureId || !extraTr || loot.boughtExtraSteal || st.cultivation <= loot.extraStealPrice ? 'disabled' : ''}>
+          <button type="button" class="shop-card" id="shop-extra" ${!loot.claimedFreeDaos || !extraTr || loot.boughtExtraSteal || st.cultivation <= loot.extraStealPrice ? 'disabled' : ''}>
             <b>强夺遗宝：${extraTr ? extraTr.name : '无可夺余宝'}</b>
-            <div style="font-size:11px;color:#c6bdb2;margin-top:4px;">${extraTr ? extraTr.description : '请先在上方任选 1 件免费宝物'}</div>
+            <div style="font-size:11px;color:#c6bdb2;margin-top:4px;">${extraTr?.description ?? ''}</div>
             ${extraCraft.length > 0 ? `<div class="craft-badge">✦ 可炼化：${extraCraft[0].name}</div>` : ''}
-            <div class="shop-price">${loot.boughtExtraSteal ? '已购' : `消耗 ${loot.extraStealPrice} 修为`}</div>
+            <div class="shop-price">${loot.boughtExtraSteal ? '已购' : extraTr ? `消耗 ${formatQi(loot.extraStealPrice)} 修为` : '无余宝'}</div>
           </button>
 
           <button type="button" class="shop-card" id="shop-upg" ${loot.boughtCharmUpgrade || st.cultivation <= loot.charmUpgradePrice ? 'disabled' : ''}>
             <b>灵火淬炼 · 道韵 +1 阶</b>
             <div style="font-size:11px;color:#c6bdb2;margin-top:4px;">将当前最低阶的一枚已拥有道韵直接淬炼升 1 阶</div>
-            <div class="shop-price">${loot.boughtCharmUpgrade ? '已淬炼' : `消耗 ${loot.charmUpgradePrice} 修为`}</div>
+            <div class="shop-price">${loot.boughtCharmUpgrade ? '已淬炼' : `消耗 ${formatQi(loot.charmUpgradePrice)} 修为`}</div>
           </button>
 
           <button type="button" class="shop-card" id="shop-mystery" ${!mysteryTr || loot.boughtMysteryTreasure || st.cultivation <= loot.mysteryTreasurePrice ? 'disabled' : ''}>
             <b>秘境奇珍：${mysteryTr ? mysteryTr.name : '已售罄'}</b>
             <div style="font-size:11px;color:#c6bdb2;margin-top:4px;">${mysteryTr ? mysteryTr.description : '所有天材地宝均已收入囊中'}</div>
             ${mysteryCraft.length > 0 ? `<div class="craft-badge">✦ 可炼化：${mysteryCraft[0].name}</div>` : ''}
-            <div class="shop-price">${loot.boughtMysteryTreasure ? '已购' : `消耗 ${loot.mysteryTreasurePrice} 修为`}</div>
+            <div class="shop-price">${loot.boughtMysteryTreasure ? '已购' : mysteryTr ? `消耗 ${formatQi(loot.mysteryTreasurePrice)} 修为` : '已售罄'}</div>
           </button>
         </div>
 
         <div style="display:flex;justify-content:flex-end;margin-top:14px;">
-          <button type="button" class="primary-btn" id="btn-next-stage" style="margin-top:0;" ${!loot.claimedFreeTreasureId ? 'disabled' : ''}>
-            ${loot.claimedFreeTreasureId ? `踏入第 ${nextRule.stageNumber} 关 →` : '请先免费选择 1 件天材地宝'}
+          <button type="button" class="primary-btn" id="btn-next-stage" style="margin-top:0;" ${!loot.claimedFreeDaos ? 'disabled' : ''}>
+            ${loot.claimedFreeDaos ? `踏入第 ${nextRule.stageNumber} 关 →` : '请先领取免费战利品'}
           </button>
         </div>
       </div>
@@ -400,7 +410,7 @@ export function openRewardModal(): void {
 
     modalEl.querySelectorAll<HTMLButtonElement>('[data-free-tr]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.dataset.freeTr!;
+        const id = btn.dataset.freeTr || null;
         const res = claimFreeLootTreasure(id);
         if (!res.ok) return;
         sfx.chime(4);
@@ -441,8 +451,9 @@ export function openRewardModal(): void {
     });
 
     modalEl.querySelector('#btn-next-stage')!.addEventListener('click', () => {
-      sfx.win();
       const nr = proceedToNextStageAfterLoot();
+      if (!nr) return;
+      sfx.win();
       modalEl.hidden = true;
       $<HTMLSelectElement>('jump-stage').value = String(nr.stageIndex);
       updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
@@ -474,37 +485,6 @@ export function openEndModal(ascended: boolean, onRestart: () => void): void {
   `;
   modalEl.querySelector('#btn-again')!.addEventListener('click', onRestart);
   modalEl.hidden = false;
-}
-
-export async function playFoeCounterCutIn(totalQi: number, onRestart: () => void): Promise<void> {
-  const rule = currentRule();
-  const counter = Math.round(rule.turnCost * 0.85);
-  const style = FOE_CUTIN_STYLE[rule.foeArt];
-  const cutinEl = $('cutin');
-  const img = $<HTMLImageElement>('cutin-img');
-  img.src = `assets/battle/${FOE_CUTIN_FILES[rule.foeArt]}`;
-  $('cutin-foe').textContent = rule.foeName;
-  $('cutin-skill').textContent = style.skill;
-  cutinEl.style.setProperty('--cutin-rgb', style.rgb);
-  cutinEl.style.setProperty('--cutin-accent', style.accent);
-  cutinEl.hidden = false;
-  $<HTMLButtonElement>('btn-run').disabled = true;
-  sfx.thunder();
-
-  await new Promise((r) => setTimeout(r, 760));
-  cutinEl.hidden = true;
-
-  triggerFoeCounterFx(style.rgb, counter);
-  const fallen = applyFoeCounterDamage(counter);
-  sfx.fail();
-  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, totalQi);
-
-  if (fallen) {
-    openEndModal(false, onRestart);
-  } else {
-    toast(`未能破障（${formatQi(totalQi)} / ${formatQi(rule.threshold)}），${rule.foeName}施展「${style.skill}」扣真气 ${counter}！`, 3400);
-    setHint('可调整活跃环道韵位置或收回重排，再次催动「周天」破障！');
-  }
 }
 
 let comboFadeTimer = 0;
@@ -763,10 +743,13 @@ export function updateLiveAttackHud(
   const subEl = $('live-atk-sub');
   const tagsEl = $('live-atk-tags');
 
-  valEl.textContent = formatQi(livePower);
-  valEl.classList.remove('bump');
-  void valEl.offsetWidth;
-  valEl.classList.add('bump');
+  const displayPower = formatQi(livePower);
+  if (valEl.textContent !== displayPower) {
+    valEl.textContent = displayPower;
+    valEl.classList.remove('bump');
+    void valEl.offsetWidth;
+    valEl.classList.add('bump');
+  }
 
   formEl.textContent = `气 ${formatQi(base)} × ${mult.toFixed(2)}`;
   subEl.textContent = attackCount > 0 ? `已蓄 ${attackCount} 招待齐发` : '运转蓄势中…';

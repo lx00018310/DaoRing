@@ -32,9 +32,9 @@ export interface StageRule {
   coreName: CoreStageName | null;
   /** 视窗内当前可布阵的活跃环数（1 / 2 / 3），对应 9 / 18 / 27 个活跃道韵位 */
   activeRingCount: number;
-  /** 破障阈值（单次周天产气 >= threshold 即过关） */
-  threshold: number;
-  /** 本关基础运转耗气 */
+  /** 用于校准本关魔修威压和修为 */
+  foePowerTarget: number;
+  /** 本关每轮运阵的基础修为消耗 */
   turnCost: number;
   /** 本关魔修名与立绘 */
   foeName: string;
@@ -49,77 +49,77 @@ export const TWELVE_STAGES: readonly StageRule[] = [
   {
     stageIndex: 0, stageNumber: 1, realmIndex: 0, realmName: '炼气期', stageTitle: '炼气 · 一环开脉',
     unlockedRings: 1, lockedRings: 0, coreName: null, activeRingCount: 1,
-    threshold: 55, turnCost: 12, foeName: '血魂宗 · 外门弟子', foeArt: 'elder', foeHue: 0,
+    foePowerTarget: 300, turnCost: 6, foeName: '血魂宗 · 外门弟子', foeArt: 'elder', foeHue: 0,
     condenseNotice: null,
   },
   // 第二层：筑基（炼气 + 2 环 = 共 3 环 27 位）
   {
     stageIndex: 1, stageNumber: 2, realmIndex: 1, realmName: '筑基期', stageTitle: '筑基 · 二环筑道',
     unlockedRings: 2, lockedRings: 0, coreName: null, activeRingCount: 2,
-    threshold: 140, turnCost: 16, foeName: '血魂宗 · 执事长老', foeArt: 'elder', foeHue: 18,
+    foePowerTarget: 500, turnCost: 8, foeName: '血魂宗 · 执事长老', foeArt: 'elder', foeHue: 18,
     condenseNotice: '踏入筑基期！在炼气环外再展新环（当前 2 环 18 位）',
   },
   {
     stageIndex: 2, stageNumber: 3, realmIndex: 1, realmName: '筑基期', stageTitle: '筑基 · 三环圆满',
     unlockedRings: 3, lockedRings: 0, coreName: null, activeRingCount: 3,
-    threshold: 320, turnCost: 20, foeName: '阴尸谷 · 赶尸护法', foeArt: 'corpse', foeHue: 0,
+    foePowerTarget: 1400, turnCost: 10, foeName: '阴尸谷 · 赶尸护法', foeArt: 'corpse', foeHue: 0,
     condenseNotice: null,
   },
   // 第三层：金丹（前 3 环筑基凝聚为「金丹」不可更改 + 3 环 = 27 位）
   {
     stageIndex: 3, stageNumber: 4, realmIndex: 2, realmName: '金丹期', stageTitle: '金丹 · 初结一环',
     unlockedRings: 4, lockedRings: 3, coreName: '金丹', activeRingCount: 1,
-    threshold: 680, turnCost: 26, foeName: '阴尸谷 · 炼尸堂主', foeArt: 'corpse', foeHue: -22,
+    foePowerTarget: 4500, turnCost: 13, foeName: '阴尸谷 · 炼尸堂主', foeArt: 'corpse', foeHue: -22,
     condenseNotice: '筑基三环已凝聚为「金丹」（不可更改），持续供能并开启金丹新环！',
   },
   {
     stageIndex: 4, stageNumber: 5, realmIndex: 2, realmName: '金丹期', stageTitle: '金丹 · 二环蕴丹',
     unlockedRings: 5, lockedRings: 3, coreName: '金丹', activeRingCount: 2,
-    threshold: 1350, turnCost: 32, foeName: '赤魇魔宫 · 魔将', foeArt: 'lord', foeHue: 0,
+    foePowerTarget: 15000, turnCost: 16, foeName: '赤魇魔宫 · 魔将', foeArt: 'lord', foeHue: 0,
     condenseNotice: null,
   },
   {
     stageIndex: 5, stageNumber: 6, realmIndex: 2, realmName: '金丹期', stageTitle: '金丹 · 三环大成',
     unlockedRings: 6, lockedRings: 3, coreName: '金丹', activeRingCount: 3,
-    threshold: 2600, turnCost: 38, foeName: '赤魇魔宫 · 炎魔尊者', foeArt: 'lord', foeHue: 24,
+    foePowerTarget: 45000, turnCost: 19, foeName: '赤魇魔宫 · 炎魔尊者', foeArt: 'lord', foeHue: 24,
     condenseNotice: null,
   },
   // 第四层：元婴（前 6 环金丹凝聚为「元婴」不可更改 + 3 环 = 27 位）
   {
     stageIndex: 6, stageNumber: 7, realmIndex: 3, realmName: '元婴期', stageTitle: '元婴 · 初生一环',
     unlockedRings: 7, lockedRings: 6, coreName: '元婴', activeRingCount: 1,
-    threshold: 4800, turnCost: 46, foeName: '白骨冥渊 · 骨魔卫', foeArt: 'bone', foeHue: 0,
+    foePowerTarget: 100000, turnCost: 23, foeName: '白骨冥渊 · 骨魔卫', foeArt: 'bone', foeHue: 0,
     condenseNotice: '金丹六环已凝聚为「元婴」（不可更改），元婴镇中开启新环！',
   },
   {
     stageIndex: 7, stageNumber: 8, realmIndex: 3, realmName: '元婴期', stageTitle: '元婴 · 二环出窍',
     unlockedRings: 8, lockedRings: 6, coreName: '元婴', activeRingCount: 2,
-    threshold: 8800, turnCost: 54, foeName: '白骨冥渊 · 万骨老祖', foeArt: 'bone', foeHue: -18,
+    foePowerTarget: 210000, turnCost: 27, foeName: '白骨冥渊 · 万骨老祖', foeArt: 'bone', foeHue: -18,
     condenseNotice: null,
   },
   {
     stageIndex: 8, stageNumber: 9, realmIndex: 3, realmName: '元婴期', stageTitle: '元婴 · 三环圆满',
     unlockedRings: 9, lockedRings: 6, coreName: '元婴', activeRingCount: 3,
-    threshold: 16000, turnCost: 62, foeName: '幽冥魔君 · 化身', foeArt: 'bone', foeHue: 28,
+    foePowerTarget: 420000, turnCost: 31, foeName: '幽冥魔君 · 化身', foeArt: 'bone', foeHue: 28,
     condenseNotice: null,
   },
   // 第五层：化神（前 9 环元婴凝聚为「神念」不可更改 + 3 环 = 27 位）
   {
     stageIndex: 9, stageNumber: 10, realmIndex: 4, realmName: '化神期', stageTitle: '化神 · 神念一环',
     unlockedRings: 10, lockedRings: 9, coreName: '神念', activeRingCount: 1,
-    threshold: 28000, turnCost: 72, foeName: '域外天魔 · 劫使', foeArt: 'god', foeHue: -16,
+    foePowerTarget: 850000, turnCost: 36, foeName: '域外天魔 · 劫使', foeArt: 'god', foeHue: -16,
     condenseNotice: '元婴九环已凝聚为「神念」（不可更改），神念御阵踏入化神！',
   },
   {
     stageIndex: 10, stageNumber: 11, realmIndex: 4, realmName: '化神期', stageTitle: '化神 · 二环通天',
     unlockedRings: 11, lockedRings: 9, coreName: '神念', activeRingCount: 2,
-    threshold: 48000, turnCost: 84, foeName: '域外天魔 · 灭世魔尊', foeArt: 'god', foeHue: 12,
+    foePowerTarget: 1500000, turnCost: 42, foeName: '域外天魔 · 灭世魔尊', foeArt: 'god', foeHue: 12,
     condenseNotice: null,
   },
   {
     stageIndex: 11, stageNumber: 12, realmIndex: 4, realmName: '化神期', stageTitle: '化神 · 三环问仙',
     unlockedRings: 12, lockedRings: 9, coreName: '神念', activeRingCount: 3,
-    threshold: 80000, turnCost: 96, foeName: '天劫古魔 · 终末法相', foeArt: 'god', foeHue: 0,
+    foePowerTarget: 2500000, turnCost: 48, foeName: '天劫古魔 · 终末法相', foeArt: 'god', foeHue: 0,
     condenseNotice: null,
   },
 ];

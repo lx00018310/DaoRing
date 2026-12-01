@@ -23,6 +23,7 @@ import {
   renderHand,
   setHint,
   toast,
+  updateBattleScore,
   updateHud,
   updateLiveAttackHud,
   updateZoomButtonLabel,
@@ -169,6 +170,7 @@ function loop(now: number): void {
       updateComboCounter(all.length, sumQi);
     },
     onLiveAttackUpdate: (livePower, base, mult, attackCount, highlights) => {
+      updateBattleScore(base, mult, livePower);
       updateLiveAttackHud(livePower, base, mult, attackCount, highlights);
     },
     onPlayerClimaxStart: (attacks, totalQi, highlights) => {
@@ -176,14 +178,14 @@ function loop(now: number): void {
       playPlayerMangaClimax(attacks, totalQi, highlights);
       setHint(`我方先手爆发！总攻击值 ${totalQi}，即将全军齐射！`);
     },
-    onPlayerSalvoFire: (attacks, totalQi, highlights, strike) => {
+    onPlayerSalvoFire: (attacks, _totalQi, highlights, strike) => {
       hideMangaClimax();
-      firePlayerSalvo(attacks, totalQi, highlights, strike);
+      firePlayerSalvo(attacks, highlights, strike);
     },
     onFoeClimaxStart: (foeSim, foe) => {
       sfx.thunder();
       playFoeMangaClimax(foeSim, foe);
-      setHint(`${foe.name} 未曾陨落，正在催动高一环魔阵反攻！`);
+      setHint(`${foe.name} 正在催动魔阵反攻！`);
     },
     onFoeSalvoFire: (foeSim, strike) => {
       hideMangaClimax();

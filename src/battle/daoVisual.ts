@@ -1,6 +1,7 @@
 // ============================================================
 // 斗法场景 · 道韵视觉映射（符字、简称、灵印贴图、类别配色）与数值格式化
 // ============================================================
+import { BOARD, getLevelParams } from '../config';
 import type { DaoCategory, DaoRhyme } from '../types';
 
 const GLYPH: Record<string, string> = {
@@ -57,6 +58,24 @@ export const CATEGORY_LABEL: Record<DaoCategory, string> = {
 export const ROMAN = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ'];
 
 type DaoLike = Pick<DaoRhyme, 'configId' | 'name'>;
+
+export function describeBattleDao(card: DaoRhyme): string {
+  const params = getLevelParams(card.configId, card.level);
+  switch (card.configId) {
+    case 'dao_chain':
+      return `分光 ${params.guaranteedSplits} 股，${Math.round((params.extraSplitChance ?? 0) * 100)}% 概率再分 1 股。余影继承 50% 基础气与 65% 倍率，初始最多 5 点步数。`;
+    case 'dao_crit':
+      return `倍率 +${params.multiplierAdd}，${Math.round((params.critChance ?? 0) * 100)}% 概率暴击，按当前倍率额外增加倍率，上限 +2.8。`;
+    case 'dao_jump':
+      return `基础气 +${params.baseQiBonus}。有外环时，${Math.round((params.jumpChance ?? 0) * 100)}% 概率立即跃迁并增加倍率，上限 +3.2。`;
+    case 'dao_burst':
+      return `蓄势后齐射，释放系数 ${params.releaseFactor}，触发后继续传导。`;
+    case 'dao_sword':
+      return `蓄势后齐射，释放系数 ${params.releaseFactor}，每剩 1 点步数额外 +${Math.round((params.ttlBonusFactor ?? 0) * 100)}%（最多计 ${BOARD.initialTtl} 点），触发后继续传导。`;
+    default:
+      return card.description;
+  }
+}
 
 export function glyphOf(card: DaoLike): string {
   return GLYPH[card.configId] ?? card.name.charAt(0);

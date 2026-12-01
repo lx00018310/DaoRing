@@ -1,7 +1,7 @@
 // ============================================================
 // 斗法模式 · 指针交互、缩放、拖拽平移与阵眼点击判定
 // ============================================================
-import { CATEGORY_HEX, CATEGORY_RGB } from './daoVisual';
+import { CATEGORY_HEX, CATEGORY_RGB, describeBattleDao } from './daoVisual';
 import { STAGE_H, STAGE_W, slotPos, spawnPlaceRipple } from './render';
 import { sfx } from './sfx';
 import {
@@ -139,7 +139,7 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       } else {
         setInspectedSlot(hit);
         if (existing) {
-          cb.onHint(`<b style="color:${CATEGORY_HEX[existing.category]}">${existing.name}</b>（第 ${hit.ring + 1} 环·${hit.slot + 1}号）· ${existing.description} · 再次点击收回手牌`);
+          cb.onHint(`<b style="color:${CATEGORY_HEX[existing.category]}">${existing.name}</b>（第 ${hit.ring + 1} 环·${hit.slot + 1}号）· ${describeBattleDao(existing)} · 再次点击收回手牌`);
         } else {
           cb.onHint(`第 ${hit.ring + 1} 环·${hit.slot + 1}号默认传导灵点（不放也可传导）· 选下方道韵点击布入`);
         }

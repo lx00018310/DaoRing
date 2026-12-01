@@ -476,7 +476,6 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
 /** 顺序第 1 段：玩家先攻魔修（飞剑/劫雷密度与颜色随实际触发的暴击/分光/升维/本命仙宝动态升级） */
 export function firePlayerSalvo(
   attacks: readonly BufferedAttack[],
-  totalQi: number,
   highlights: Readonly<RunHighlights>,
   strike: PlayerStrikeResult,
 ): void {
@@ -487,17 +486,13 @@ export function firePlayerSalvo(
   foeHit = 1.0;
   shake = Math.min(30, 8 + attacks.length * 3.5 + tierBoost * 5);
 
-  const list = attacks.length > 0
-    ? attacks
-    : [{ id: 1, configId: 'dao_sword', name: '剑气', at: { ring: currentRule().lockedRings, slot: 0 }, qi: totalQi, kind: 'sword' as const, streak: 1 }];
-
   let hasSword = false;
   let hasBurst = false;
   const maxSwords = 26 + tierBoost * 6;
-  const swordEntries = Math.max(1, list.filter((a) => a.kind === 'sword').length);
+  const swordEntries = Math.max(1, attacks.filter((a) => a.kind === 'sword').length);
   const swordsEach = Math.max(4, Math.min(10, Math.floor(maxSwords / swordEntries)));
 
-  list.forEach((att, idx) => {
+  attacks.forEach((att, idx) => {
     const p = slotPos(att.at.ring, att.at.slot);
     const delayBase = idx * 0.04;
     if (att.kind === 'sword') {

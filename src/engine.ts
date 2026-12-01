@@ -225,10 +225,11 @@ export function simulateBoardTick(
 
           let detail = `${node.name}${ringResonance.isMono ? '【共鸣】' : ''} · 倍率+${multAdd.toFixed(2)}→${pulse.multiplier.toFixed(2)}`;
           const isCrit = rng() < critChance;
+          let critGain: number | undefined;
           if (isCrit) {
             if (fullCycle) {
               // 全环模式防指数核爆：暴击改为基于当前倍率平方根的高额增幅（上限 +2.8）
-              const critGain = Math.min(2.8, Number(((critFactor - 1) * Math.max(1.2, Math.sqrt(pulse.multiplier))).toFixed(2)));
+              critGain = Math.min(2.8, Number(((critFactor - 1) * Math.max(1.2, Math.sqrt(pulse.multiplier))).toFixed(2)));
               pulse.multiplier += critGain;
               detail += ` · 暴击+${critGain.toFixed(2)}→${pulse.multiplier.toFixed(2)}`;
             } else {
@@ -239,7 +240,8 @@ export function simulateBoardTick(
           log(pulse, 'AMPLIFY', detail, {
             multiplierDelta: multAdd,
             isCrit,
-            critFactor: isCrit ? critFactor : undefined,
+            critFactor: isCrit && !fullCycle ? critFactor : undefined,
+            critMultiplierDelta: critGain,
           });
           break;
         }
@@ -260,9 +262,10 @@ export function simulateBoardTick(
           const canJump = pulse.ringIdx + 1 < unlockedRings;
           if (canJump && rng() < jumpChance) {
             const nextRing = board[pulse.ringIdx + 1];
+            let jumpGain: number | undefined;
             if (fullCycle) {
               // 全环模式防多环连乘上天：概率升维改为高额倍率增幅（上限 +3.2）
-              const jumpGain = Math.min(3.2, Number(((jumpMult - 1) * Math.max(1.3, Math.sqrt(pulse.multiplier))).toFixed(2)));
+              jumpGain = Math.min(3.2, Number(((jumpMult - 1) * Math.max(1.3, Math.sqrt(pulse.multiplier))).toFixed(2)));
               pulse.multiplier += jumpGain;
             } else {
               pulse.multiplier *= jumpMult;
@@ -281,6 +284,7 @@ export function simulateBoardTick(
               log(pulse, 'RELIC_CLONE', `【太虚神行】跃迁克隆衍生出 1 股新能量至 Slot${clone.slotIdx}`, {
                 spawnedPulseIds: [cloneId],
                 spawnedSlots: [clone.slotIdx],
+                spawnedPower: { baseQi: clone.baseQi, multiplier: clone.multiplier },
               });
             }
 
@@ -292,17 +296,19 @@ export function simulateBoardTick(
             pulse.jumpCount += 1;
             forcedCrossRing = true;
             skipTtlDecay = true;
+            const jumpEffect = jumpGain === undefined ? `×${jumpMult.toFixed(2)}` : `+${jumpGain.toFixed(2)}`;
             log(
               pulse,
               'FORCE_JUMP',
-              `${node.name} · 概率跃迁成功→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · 倍率×${jumpMult.toFixed(2)}→${pulse.multiplier.toFixed(2)} · baseQi=${pulse.baseQi}（免TTL）`,
+              `${node.name} · 概率跃迁成功→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · 倍率${jumpEffect}→${pulse.multiplier.toFixed(2)} · baseQi=${pulse.baseQi}（免TTL）`,
               {
                 fromRing: fromR,
                 fromSlot: fromS,
                 toRing: pulse.ringIdx,
                 toSlot: pulse.slotIdx,
                 baseQiDelta: params.baseQiBonus ?? 0,
-                jumpMultFactor: jumpMult,
+                jumpMultFactor: fullCycle ? undefined : jumpMult,
+                multiplierDelta: jumpGain,
               },
             );
           } else {
@@ -339,42 +345,40 @@ export function simulateBoardTick(
         }
         case 'CHAIN_SPLIT': {
           const guaranteed = params.guaranteedSplits ?? 0;
-          const extra = rng() < Math.min(0.95, (params.extraSplitChance ?? 0) + (tMods.extraSplitChanceBonus ?? 0)) ? 1 : 0;
+          const extraChance = Math.min(0.95, (params.extraSplitChance ?? 0) + (tMods.extraSplitChanceBonus ?? 0));
+          const extra = rng() < extraChance ? 1 : 0;
           const splitCount = guaranteed + extra;
-          let spawned = 0;
           const spawnedIds: string[] = [];
           const spawnedSlots: number[] = [];
+          const spawnedPower = fullCycle
+            ? {
+                baseQi: Math.max(10, Math.round(pulse.baseQi * 0.5)),
+                multiplier: Math.max(1, Number((pulse.multiplier * 0.65).toFixed(2))),
+              }
+            : { baseQi: pulse.baseQi, multiplier: pulse.multiplier };
           for (let i = 0; i < splitCount; i += 1) {
             if (totalSpawned >= maxPulsesLimit) {
-              log(pulse, 'SPLIT_LIMIT', `衍生能量已达上限 ${BOARD.maxPulses}，停止分裂`);
+              log(pulse, 'SPLIT_LIMIT', `衍生能量已达上限 ${maxPulsesLimit}，停止分裂`);
               break;
             }
             const sIdx = (pulse.slotIdx + 1 + i) % ring.maxSlots;
             const cloneId = `P${totalSpawned}`;
-            const clone: EnergyPulse = fullCycle
-              ? {
-                  ...pulse,
-                  id: cloneId,
-                  slotIdx: sIdx,
-                  // 全环模式下分光余影继承 50% 基础气与 65% 倍率，并仅延续 5 步，防 32 股满属性复制核爆
-                  baseQi: Math.max(10, Math.round(pulse.baseQi * 0.5)),
-                  multiplier: Math.max(1.0, Number((pulse.multiplier * 0.65).toFixed(2))),
-                  ttl: Math.min(pulse.ttl, 5),
-                }
-              : {
-                  ...pulse,
-                  id: cloneId,
-                  slotIdx: sIdx,
-                };
+            const clone: EnergyPulse = {
+              ...pulse,
+              ...spawnedPower,
+              id: cloneId,
+              slotIdx: sIdx,
+              ttl: fullCycle ? Math.min(pulse.ttl, 5) : pulse.ttl,
+            };
             activeQueue.push(clone);
             totalSpawned += 1;
-            spawned += 1;
             spawnedIds.push(cloneId);
             spawnedSlots.push(sIdx);
           }
-          log(pulse, 'CHAIN_SPLIT', `${node.name} · 分裂${spawned}股（额外${((params.extraSplitChance ?? 0) * 100).toFixed(0)}%）`, {
+          log(pulse, 'CHAIN_SPLIT', `${node.name} · 分裂${spawnedIds.length}股（额外${(extraChance * 100).toFixed(0)}%）`, {
             spawnedPulseIds: spawnedIds,
             spawnedSlots,
+            spawnedPower,
           });
           break;
         }

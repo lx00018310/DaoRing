@@ -155,9 +155,11 @@ export function buildTimeline(
         const to = toOf(entry);
         const base = power.baseQi + (entry.baseQiDelta ?? 0);
         if (from && to) {
-          const mult = power.multiplier * (entry.jumpMultFactor ?? 1);
+          const mult = power.multiplier * (entry.jumpMultFactor ?? 1) + (entry.multiplierDelta ?? 0);
           setPower(track, t, base, mult);
-          const multLabel = entry.jumpMultFactor ? ` ×${entry.jumpMultFactor.toFixed(2)}` : '';
+          const multLabel = entry.multiplierDelta !== undefined
+            ? ` 倍率+${entry.multiplierDelta.toFixed(2)}`
+            : ` ×${(entry.jumpMultFactor ?? 1).toFixed(2)}`;
           beat('jump', `升维跃迁${multLabel} · +${entry.baseQiDelta ?? 0}`, from, { big: true });
           track.end = undefined;
           track.moves.push({ t, from, to, kind: 'jump' });
@@ -182,6 +184,7 @@ export function buildTimeline(
       case 'RELIC_CLONE': {
         const ids = entry.spawnedPulseIds ?? [];
         const slots = entry.spawnedSlots ?? [];
+        const { baseQi, multiplier } = entry.spawnedPower ?? power;
         ids.forEach((childId, i) => {
           const dest = ref(entry.ringIdx, slots[i] ?? entry.slotIdx);
           const child: PulseTrack = {
@@ -190,7 +193,7 @@ export function buildTimeline(
             birth: t,
             start: here,
             moves: [{ t, from: here, to: dest, kind: 'split' }],
-            power: [{ t, baseQi: power.baseQi, multiplier: power.multiplier }],
+            power: [{ t, baseQi, multiplier }],
           };
           tracks.set(childId, child);
           clocks.set(childId, t + 1);
@@ -202,12 +205,14 @@ export function buildTimeline(
       }
       case 'AMPLIFY': {
         let base = power.baseQi + (entry.baseQiDelta ?? 0);
-        let mult = power.multiplier + (entry.multiplierDelta ?? 0);
-        if (entry.isCrit && entry.critFactor) mult *= entry.critFactor;
+        const mult = (power.multiplier + (entry.multiplierDelta ?? 0)) * (entry.critFactor ?? 1) + (entry.critMultiplierDelta ?? 0);
         base = Math.max(0, base);
         setPower(track, t, base, mult);
-        if (entry.isCrit && entry.critFactor) {
-          beat('crit', `锋芒暴击 ×${entry.critFactor.toFixed(2)}`, here, { big: true });
+        if (entry.isCrit) {
+          const effect = entry.critMultiplierDelta !== undefined
+            ? `+${entry.critMultiplierDelta.toFixed(2)}`
+            : `×${(entry.critFactor ?? 1).toFixed(2)}`;
+          beat('crit', `锋芒暴击 ${effect}`, here, { big: true });
         } else if (entry.baseQiDelta !== undefined) {
           beat('amplify', `基础气 +${entry.baseQiDelta}`);
         } else {
