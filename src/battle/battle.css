@@ -1274,3 +1274,102 @@ html, body {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
+
+/* ---------------- 右侧实时攻击值面板（随道韵触发持续飙升） ---------------- */
+.live-atk-hud {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-52%);
+  width: 224px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(10, 24, 34, 0.88), rgba(6, 14, 22, 0.94));
+  border: 1.5px solid rgba(124, 250, 230, 0.36);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+  z-index: 14;
+  pointer-events: none;
+  text-align: right;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.live-atk-hud.tier-strong {
+  border-color: rgba(255, 218, 114, 0.72);
+  box-shadow: 0 0 28px rgba(255, 210, 96, 0.32);
+}
+.live-atk-hud.tier-mega {
+  border-color: #ff9a5c;
+  box-shadow: 0 0 36px rgba(255, 134, 68, 0.52);
+}
+.live-atk-hud.tier-mythic {
+  border-color: #ffe688;
+  box-shadow: 0 0 46px rgba(255, 216, 98, 0.78);
+}
+.atk-kicker {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: #9ed4ce;
+}
+.atk-num {
+  margin-top: 2px;
+  font-family: "Ma Shan Zheng", "Noto Serif SC", serif;
+  font-size: 54px;
+  line-height: 1.02;
+  color: #92ffeb;
+  text-shadow: 0 0 18px rgba(116, 255, 232, 0.55);
+  transition: transform 0.12s ease, color 0.18s ease;
+}
+.live-atk-hud.tier-strong .atk-num { color: #ffe488; text-shadow: 0 0 22px rgba(255, 218, 114, 0.72); }
+.live-atk-hud.tier-mega .atk-num { color: #ffad66; text-shadow: 0 0 26px rgba(255, 134, 68, 0.85); }
+.live-atk-hud.tier-mythic .atk-num { color: #fff4b8; text-shadow: 0 0 32px rgba(255, 214, 96, 0.98); }
+.atk-num.bump {
+  animation: atkBump 0.2s cubic-bezier(0.18, 1.2, 0.3, 1);
+}
+@keyframes atkBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+.atk-formula {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #cfece8;
+}
+.atk-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe28c;
+}
+.atk-tags {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.atk-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 218, 114, 0.16);
+  border: 1px solid rgba(255, 218, 114, 0.52);
+  color: #ffe8a2;
+}
+.atk-tag.cyan {
+  background: rgba(104, 242, 255, 0.16);
+  border-color: rgba(104, 242, 255, 0.52);
+  color: #a8f8ff;
+}
+.atk-tag.mythic {
+  background: linear-gradient(90deg, rgba(255, 214, 96, 0.32), rgba(255, 128, 64, 0.28));
+  border-color: #ffe684;
+  color: #fff6cc;
+}
+
+/* 漫画伤害档位动态光效差异 */
+.manga-climax.tier-strong .manga-center-seal { border-color: #ffe488; box-shadow: 0 0 0 4px #080b0f, 0 0 60px rgba(255, 214, 96, 0.85); }
+.manga-climax.tier-mega .manga-center-seal { border-color: #ff9454; box-shadow: 0 0 0 4px #080b0f, 0 0 80px rgba(255, 112, 54, 0.95); }
+.manga-climax.tier-mythic .manga-speedburst { background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255, 232, 132, 0.26) 0deg 3deg, transparent 3deg 8deg); }
+.manga-climax.tier-mythic .manga-center-seal { border-color: #fff4b8; background: linear-gradient(135deg, #4a1c08, #1c2c38); box-shadow: 0 0 0 5px #080b0f, 0 0 110px rgba(255, 224, 112, 1); }
+.manga-climax.foe-turn { background: radial-gradient(circle at 50% 50%, rgba(56, 10, 18, 0.78), rgba(8, 2, 6, 0.94)); }

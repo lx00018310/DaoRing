@@ -145,4 +145,37 @@ describe('对称高一环魔修生成与修为一体对波结算', () => {
     expect(nr.stageIndex).toBe(1);
     expect(getBattleState().opponent.unlockedRings).toBe(3); // 玩家 2 环 -> 魔修 3 环
   });
+
+  it('顺序攻击流程：周天期间实时攻击值递增，玩家先攻若未斩杀则魔修再反攻，若已斩杀则跳过魔修反攻', () => {
+    // 场景 A：玩家弱输出，魔修存活 -> 严格顺序 PLAYER_CLIMAX -> PLAYER_SALVO -> FOE_CLIMAX -> FOE_SALVO
+    startNewRunState(() => 0.3);
+    const stA = getBattleState();
+    stA.board[0].slots[0] = createDao('dao_gather', 1, 'g_seq');
+    stA.board[0].slots[2] = createDao('dao_burst', 1, 'b_seq');
+
+    startZhouTianPlayback(() => 0.99);
+    const orderA: string[] = [];
+    const liveValues: number[] = [];
+    let doneA = false;
+    for (let i = 0; i < 100 && !doneA; i++) {
+      tickPlayback(0.2, {
+        onEmptyConduit: () => {},
+        onBeat: () => {},
+        onLiveAttackUpdate: (val) => liveValues.push(val),
+        onPlayerClimaxStart: () => orderA.push('PLAYER_CLIMAX'),
+        onPlayerSalvoFire: () => orderA.push('PLAYER_SALVO'),
+        onFoeClimaxStart: () => orderA.push('FOE_CLIMAX'),
+        onFoeSalvoFire: () => orderA.push('FOE_SALVO'),
+        onHudUpdate: () => {},
+        onPlaybackComplete: () => { doneA = true; },
+      });
+    }
+    expect(doneA).toBe(true);
+    expect(liveValues.length).toBeGreaterThanOrEqual(2);
+    expect(liveValues[liveValues.length - 1]).toBeGreaterThanOrEqual(liveValues[0]);
+    expect(orderA.slice(0, 2)).toEqual(['PLAYER_CLIMAX', 'PLAYER_SALVO']);
+    if (getBattleState().opponent.cultivation > 0) {
+      expect(orderA).toEqual(['PLAYER_CLIMAX', 'PLAYER_SALVO', 'FOE_CLIMAX', 'FOE_SALVO']);
+    }
+  });
 });

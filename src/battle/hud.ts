@@ -22,8 +22,9 @@ import {
   setSelectedCardUid,
   settleCurrentRunKarma,
   type BufferedAttack,
+  type RunHighlights,
 } from './state';
-import type { ClashResult } from './opponent';
+import type { ClashResult, OpponentProfile, OpponentTurnSim } from './opponent';
 import {
   findCraftableRecipesForCandidate,
   getTreasureConfig,
@@ -746,4 +747,287 @@ export function playMangaClimax(attacks: readonly BufferedAttack[], totalQi: num
 export function hideMangaClimax(): void {
   const el = $('manga-climax');
   el.hidden = true;
+}
+
+/** 更新右侧实时攻击值面板：随每次道韵触发持续飙升并亮出暴击/分光/升维/仙宝标签 */
+export function updateLiveAttackHud(
+  livePower: number,
+  base: number,
+  mult: number,
+  attackCount: number,
+  highlights?: Readonly<RunHighlights>,
+): void {
+  const box = $('live-atk-hud');
+  const valEl = $('live-atk-val');
+  const formEl = $('live-atk-formula');
+  const subEl = $('live-atk-sub');
+  const tagsEl = $('live-atk-tags');
+
+  valEl.textContent = formatQi(livePower);
+  valEl.classList.remove('bump');
+  void valEl.offsetWidth;
+  valEl.classList.add('bump');
+
+  formEl.textContent = `气 ${formatQi(base)} × ${mult.toFixed(2)}`;
+  subEl.textContent = attackCount > 0 ? `已蓄 ${attackCount} 招待齐发` : '运转蓄势中…';
+
+  const tier = highlights?.powerTier ?? (livePower >= 800 ? 'mega' : livePower >= 220 ? 'strong' : 'normal');
+  box.className = `live-atk-hud tier-${tier}`;
+
+  const badges: string[] = [];
+  if (highlights) {
+    if (highlights.forgedNames.length > 0) badges.push(`<span class="atk-tag mythic">✦ ${highlights.forgedNames[0].replace('本命·', '')}</span>`);
+    if (highlights.critCount > 0) badges.push(`<span class="atk-tag">暴击 ×${highlights.critCount}</span>`);
+    if (highlights.splitCount > 0) badges.push(`<span class="atk-tag cyan">分光 ×${highlights.splitCount}</span>`);
+    if (highlights.jumpCount > 0) badges.push(`<span class="atk-tag">升维 ×${highlights.jumpCount}</span>`);
+    if (highlights.reverseCount > 0) badges.push(`<span class="atk-tag cyan">逆流 ×${highlights.reverseCount}</span>`);
+  }
+  tagsEl.innerHTML = badges.join('');
+}
+
+export function resetLiveAttackHud(): void {
+  const box = $('live-atk-hud');
+  box.className = 'live-atk-hud';
+  $('live-atk-val').textContent = '0';
+  $('live-atk-formula').textContent = `气 ${BOARD.initialBaseQi} × ${BOARD.initialMultiplier.toFixed(2)}`;
+  $('live-atk-sub').textContent = '待催动周天';
+  $('live-atk-tags').innerHTML = '';
+}
+
+function mangaSpecialSvg(kind: 'crit' | 'split' | 'jump' | 'forged'): string {
+  if (kind === 'split') {
+    return `<svg viewBox="0 0 220 220" class="m-art-bg"><g fill="none" stroke="#82f6ff" stroke-width="4">
+      <polygon points="110,16 172,110 110,204 48,110" fill="rgba(104,242,255,0.22)"/>
+      <line x1="20" y1="60" x2="200" y2="160" stroke-width="5"/><line x1="20" y1="160" x2="200" y2="60" stroke-width="5"/>
+    </g></svg>`;
+  }
+  if (kind === 'jump') {
+    return `<svg viewBox="0 0 220 220" class="m-art-bg"><g fill="none" stroke="#ffe484" stroke-linecap="round">
+      <ellipse cx="110" cy="170" rx="75" ry="22" stroke-width="4" opacity="0.6"/>
+      <ellipse cx="110" cy="80" rx="85" ry="24" stroke-width="5"/>
+      <line x1="110" y1="180" x2="110" y2="24" stroke="#fff6cc" stroke-width="10"/>
+      <polyline points="78,56 110,20 142,56" stroke-width="7"/>
+    </g></svg>`;
+  }
+  return `<svg viewBox="0 0 220 220" class="m-art-bg"><g fill="rgba(255,222,112,0.32)" stroke="#ffe894" stroke-width="4">
+    <polygon points="110,10 132,82 208,110 132,138 110,210 88,138 12,110 88,82"/>
+    <circle cx="110" cy="110" r="24" fill="#ffffff" stroke="none"/>
+  </g></svg>`;
+}
+
+/** 顺序第 1 段 · 玩家先攻漫画分镜：画面格数、特殊效果格与色调完全由本轮周天真实触发结果动态拼接 */
+export function playPlayerMangaClimax(
+  attacks: readonly BufferedAttack[],
+  totalQi: number,
+  highlights: Readonly<RunHighlights>,
+): void {
+  const el = $('manga-climax');
+  const sorted = [...attacks].sort((a, b) => b.qi - a.qi);
+
+  type PanelSpec = { html: string };
+  const panels: PanelSpec[] = [];
+  let delay = 0;
+  const nextDelay = () => {
+    const d = delay;
+    delay += 85;
+    return d;
+  };
+
+  // 1. 若触发本命仙宝共鸣，首位必出神话金格
+  if (highlights.forgedNames.length > 0) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:255,216,96;--m-accent:#fff0a8;animation-delay:${nextDelay()}ms;">
+        <img class="m-hero-img" src="assets/battle/cutin_hero.webp" alt="" draggable="false" />
+        <div class="m-speedlines"></div><div class="m-vignette"></div>
+        ${mangaSpecialSvg('forged')}
+        <div class="m-sfx">神!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">本命仙宝共鸣 · 极境威能</span>
+          <b class="m-skill">${highlights.forgedNames[0]}</b>
+        </div>
+      </div>`,
+    });
+  } else if (highlights.powerTier === 'mega' || highlights.powerTier === 'mythic' || sorted.length >= 3) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:255,218,118;--m-accent:#ffe694;animation-delay:${nextDelay()}ms;">
+        <img class="m-hero-img" src="assets/battle/cutin_hero.webp" alt="" draggable="false" />
+        <div class="m-speedlines"></div><div class="m-vignette"></div>
+        <div class="m-sfx">破!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">我方先手 · 累计触发 ${highlights.totalTriggers} 次道韵</span>
+          <b class="m-skill">${highlights.powerTier === 'mythic' ? '万法归宗·极境' : '御阵齐发'}</b>
+        </div>
+      </div>`,
+    });
+  }
+
+  // 2. 加入本轮真实蓄势的攻击法术格（触发越多格数越多）
+  const maxAttackPanels = highlights.critCount + highlights.splitCount + highlights.jumpCount > 0 ? 2 : 3;
+  sorted.slice(0, maxAttackPanels).forEach((att, idx) => {
+    const style = getHeroArtStyle(att.configId);
+    const sfxText = att.kind === 'sword' ? (idx % 2 === 0 ? '斩!!' : '疾!!') : '轰!!';
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:${style.rgb};--m-accent:${style.accent};animation-delay:${nextDelay()}ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaActionSvg(att.kind)}
+        <div class="m-sfx">${sfxText}</div>
+        <div class="m-meta">
+          <span class="m-kicker">第 ${att.id} 蓄 · ${att.name}</span>
+          <b class="m-skill">${style.skill}</b>
+          <span class="m-qi">+${formatQi(att.qi)}</span>
+        </div>
+      </div>`,
+    });
+  });
+
+  // 3. 根据本轮实际触发的特殊效果（暴击 / 分光 / 升维）动态补入专属漫画特写格
+  if (highlights.critCount > 0 && panels.length < 4) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:255,204,78;--m-accent:#ffe074;animation-delay:${nextDelay()}ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaSpecialSvg('crit')}
+        <div class="m-sfx">暴!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">锋芒会心 · 暴击触发 ${highlights.critCount} 次</span>
+          <b class="m-skill">破妄暴击</b>
+        </div>
+      </div>`,
+    });
+  }
+  if (highlights.splitCount > 0 && panels.length < 4) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:96,240,255;--m-accent:#88f6ff;animation-delay:${nextDelay()}ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaSpecialSvg('split')}
+        <div class="m-sfx">分!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">一化万千 · 分光触发 ${highlights.splitCount} 次</span>
+          <b class="m-skill">分光化影</b>
+        </div>
+      </div>`,
+    });
+  }
+  if (highlights.jumpCount > 0 && panels.length < 4) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:255,222,110;--m-accent:#ffe88e;animation-delay:${nextDelay()}ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaSpecialSvg('jump')}
+        <div class="m-sfx">升!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">跨环破界 · 升维跃迁 ${highlights.jumpCount} 次</span>
+          <b class="m-skill">九霄升维</b>
+        </div>
+      </div>`,
+    });
+  }
+
+  // 保底 1 格（当玩家阵盘没有放释放道韵时）
+  if (panels.length === 0) {
+    panels.push({
+      html: `<div class="m-panel" style="--m-rgb:116,255,232;--m-accent:#84ffe8;animation-delay:0ms;">
+        <img class="m-hero-img" src="assets/battle/cutin_hero.webp" alt="" draggable="false" />
+        <div class="m-speedlines"></div><div class="m-vignette"></div>
+        <div class="m-sfx">聚!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">周天初成 · 气机凝势</span>
+          <b class="m-skill">灵气冲击</b>
+          <span class="m-qi">+${formatQi(totalQi)}</span>
+        </div>
+      </div>`,
+    });
+  }
+
+  const finalPanels = panels.slice(0, 4);
+  const layoutClass = `layout-${finalPanels.length}`;
+  const titleMap: Record<RunHighlights['powerTier'], string> = {
+    normal: sorted.length >= 2 ? `连发齐射 ×${sorted.length}` : '我方出招！',
+    strong: `破障齐发 ×${Math.max(1, sorted.length)}!!`,
+    mega: `万法齐鸣 · ${Math.max(1, sorted.length)}连爆发!!`,
+    mythic: `天道极境 · 绝杀破魔!!`,
+  };
+  const sealHtml = finalPanels.length >= 2
+    ? `<div class="manga-center-seal">
+         <div class="seal-title">${titleMap[highlights.powerTier]}</div>
+         <div class="seal-sub">总攻威 ${formatQi(totalQi)}</div>
+       </div>`
+    : '';
+
+  el.className = `manga-climax tier-${highlights.powerTier}`;
+  el.innerHTML = `
+    <div class="manga-speedburst"></div>
+    <div class="manga-grid ${layoutClass}">
+      ${finalPanels.map((p) => p.html).join('')}
+      ${sealHtml}
+    </div>
+  `;
+  el.hidden = false;
+}
+
+/** 顺序第 2 段 · 魔修存活后的反攻漫画分镜（按魔修真实触发的招数、暴击、仙宝动态增格） */
+export function playFoeMangaClimax(foeSim: OpponentTurnSim, foe: OpponentProfile): void {
+  const el = $('manga-climax');
+  const style = FOE_CUTIN_STYLE[foe.foeArt];
+  const panels: string[] = [];
+
+  panels.push(`
+    <div class="m-panel rival" style="--m-rgb:${style.rgb};--m-accent:${style.accent};animation-delay:0ms;">
+      <img class="m-hero-img" src="assets/battle/${FOE_CUTIN_FILES[foe.foeArt]}" alt="" draggable="false" />
+      <div class="m-speedlines"></div><div class="m-vignette"></div>
+      <div class="m-sfx">煞!!</div>
+      <div class="m-meta">
+        <span class="m-kicker">${foe.name} · 魔阵反攻</span>
+        <b class="m-skill">${foeSim.skillName}</b>
+        <span class="m-qi">反攻威压 ${formatQi(foeSim.power)}</span>
+      </div>
+    </div>
+  `);
+
+  if (foeSim.evaluation.forgedRecipes.length > 0) {
+    panels.push(`
+      <div class="m-panel rival" style="--m-rgb:255,148,78;--m-accent:#ffd282;animation-delay:85ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaSpecialSvg('forged')}
+        <div class="m-sfx">劫!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">魔修本命仙宝发动</span>
+          <b class="m-skill">${foeSim.evaluation.forgedRecipes[0].name}</b>
+        </div>
+      </div>
+    `);
+  } else if (foeSim.attackCount >= 2 || foeSim.critCount > 0 || foeSim.splitCount > 0) {
+    const tagDesc = [
+      foeSim.attackCount >= 2 ? `${foeSim.attackCount}连魔击` : '',
+      foeSim.critCount > 0 ? `魔暴×${foeSim.critCount}` : '',
+      foeSim.splitCount > 0 ? `魔分×${foeSim.splitCount}` : '',
+    ].filter(Boolean).join(' · ');
+    panels.push(`
+      <div class="m-panel rival" style="--m-rgb:255,96,86;--m-accent:#ff9e8a;animation-delay:85ms;">
+        <div class="m-halftone"></div><div class="m-speedlines"></div>
+        ${mangaActionSvg(foeSim.attackKinds[0] ?? 'burst')}
+        <div class="m-sfx">轰!!</div>
+        <div class="m-meta">
+          <span class="m-kicker">${tagDesc || '高一环魔阵反噬'}</span>
+          <b class="m-skill">魔威镇压</b>
+        </div>
+      </div>
+    `);
+  }
+
+  const layoutClass = `layout-${panels.length}`;
+  const sealHtml = panels.length >= 2
+    ? `<div class="manga-center-seal">
+         <div class="seal-title">魔修反攻!!</div>
+         <div class="seal-sub">威压 ${formatQi(foeSim.power)}</div>
+       </div>`
+    : '';
+
+  el.className = 'manga-climax foe-turn';
+  el.innerHTML = `
+    <div class="manga-speedburst"></div>
+    <div class="manga-grid ${layoutClass}">
+      ${panels.join('')}
+      ${sealHtml}
+    </div>
+  `;
+  el.hidden = false;
 }

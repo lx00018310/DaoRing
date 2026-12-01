@@ -19,10 +19,14 @@ import {
 import {
   generateOpponent,
   resolveCultivationClash,
+  resolveFoeStrike,
+  resolvePlayerStrike,
   simulateOpponentTurn,
   type ClashResult,
+  type FoeStrikeResult,
   type OpponentProfile,
   type OpponentTurnSim,
+  type PlayerStrikeResult,
 } from './opponent';
 import {
   SLOTS_PER_RING,
@@ -49,7 +53,7 @@ export interface LedgerEntry {
   kind: 'add' | 'mult' | 'release';
 }
 
-export type PlaybackPhase = 'ORBIT' | 'CLIMAX' | 'SALVO' | 'HOLD';
+export type PlaybackPhase = 'ORBIT' | 'PLAYER_CLIMAX' | 'PLAYER_SALVO' | 'FOE_CLIMAX' | 'FOE_SALVO' | 'HOLD';
 
 export interface BufferedAttack {
   id: number;
@@ -61,12 +65,24 @@ export interface BufferedAttack {
   streak: number;
 }
 
+export interface RunHighlights {
+  critCount: number;
+  splitCount: number;
+  jumpCount: number;
+  reverseCount: number;
+  synergyCount: number;
+  totalTriggers: number;
+  forgedNames: string[];
+  powerTier: 'normal' | 'strong' | 'mega' | 'mythic';
+}
+
 export interface Playback {
   timeline: Timeline;
   clock: number;
   beatIdx: number;
   shownQi: number;
   bufferedQi: number;
+  liveAttackPower: number;
   baseQi: number;
   mult: number;
   phase: PlaybackPhase;
@@ -74,6 +90,7 @@ export interface Playback {
   done: boolean;
   holdTimer: number;
   bufferedAttacks: BufferedAttack[];
+  highlights: RunHighlights;
   trails: Map<string, Pt[]>;
   triggeredNodes: Set<string>;
   triggerCounts: Map<string, number>;
@@ -85,7 +102,9 @@ export interface Playback {
   foeSim: OpponentTurnSim;
   foeShownPower: number;
   clash: ClashResult;
-  clashApplied: boolean;
+  playerStrike: PlayerStrikeResult | null;
+  foeStrike: FoeStrikeResult | null;
+  drainRatioBonus: number;
 }
 
 export interface PathLink {
@@ -529,6 +548,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     beatIdx: 0,
     shownQi: 0,
     bufferedQi: 0,
+    liveAttackPower: 0,
     baseQi: initBase,
     mult: initMult,
     phase: 'ORBIT',
@@ -536,6 +556,16 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     done: false,
     holdTimer: 0,
     bufferedAttacks: [],
+    highlights: {
+      critCount: 0,
+      splitCount: 0,
+      jumpCount: 0,
+      reverseCount: 0,
+      synergyCount: 0,
+      totalTriggers: 0,
+      forgedNames: playerEval.forgedRecipes.map((r) => r.name),
+      powerTier: 'normal',
+    },
     trails: new Map(),
     triggeredNodes: new Set(),
     triggerCounts: new Map(),
@@ -547,7 +577,9 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     foeSim,
     foeShownPower: 0,
     clash,
-    clashApplied: false,
+    playerStrike: null,
+    foeStrike: null,
+    drainRatioBonus: playerEval.modifiers.drainRatioBonus ?? 0,
   };
   return playback;
 }
@@ -564,8 +596,13 @@ export interface PlaybackTickCallbacks {
   onEmptyConduit: (ring: number, slot: number) => void;
   onBeat: (beat: Beat, ctx: BeatContext) => void;
   onAttackBuffered?: (attack: BufferedAttack, all: readonly BufferedAttack[]) => void;
+  onLiveAttackUpdate?: (livePower: number, base: number, mult: number, attackCount: number, highlights: Readonly<RunHighlights>) => void;
   onClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number, clash: ClashResult) => void;
   onSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number, clash: ClashResult) => void;
+  onPlayerClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number, highlights: Readonly<RunHighlights>) => void;
+  onPlayerSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number, highlights: Readonly<RunHighlights>, strike: PlayerStrikeResult) => void;
+  onFoeClimaxStart?: (foeSim: OpponentTurnSim, foe: OpponentProfile) => void;
+  onFoeSalvoFire?: (foeSim: OpponentTurnSim, strike: FoeStrikeResult) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
   onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
   onPlaybackComplete: (totalQi: number, outcome: PlaybackOutcome, clash: ClashResult) => void;
@@ -635,51 +672,108 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
       }
       recordLedgerEntry(beat);
       cb.onBeat(beat, { configId, triggerCount: nextCount, releaseStreak: playback.releaseStreak });
+      if (beat.kind !== 'expire') {
+        playback.highlights.totalTriggers += 1;
+        if (beat.kind === 'crit') playback.highlights.critCount += 1;
+        else if (beat.kind === 'split') playback.highlights.splitCount += 1;
+        else if (beat.kind === 'jump') playback.highlights.jumpCount += 1;
+        else if (beat.kind === 'reverse') playback.highlights.reverseCount += 1;
+        else if (beat.kind === 'synergy') playback.highlights.synergyCount += 1;
+      }
       const track = tl.pulses.find((p) => p.id === beat.pulseId);
       if (track) {
-        const st = pulseStateAt(track, beat.t);
-        if (st) {
-          playback.baseQi = Math.max(playback.baseQi, st.power.baseQi);
-          playback.mult = Math.max(playback.mult, st.power.multiplier);
+        const stP = pulseStateAt(track, beat.t);
+        if (stP) {
+          playback.baseQi = Math.max(playback.baseQi, stP.power.baseQi);
+          playback.mult = Math.max(playback.mult, stP.power.multiplier);
         }
       }
-      cb.onHudUpdate(playback.baseQi, playback.mult, playback.shownQi);
+      // 实时攻击值随每一次道韵触发持续攀升
+      const projected = Math.floor(playback.baseQi * playback.mult);
+      playback.liveAttackPower = Math.max(
+        playback.liveAttackPower,
+        playback.bufferedQi > 0 ? playback.bufferedQi + Math.floor(projected * 0.15) : projected,
+      );
+      cb.onLiveAttackUpdate?.(
+        playback.liveAttackPower,
+        playback.baseQi,
+        playback.mult,
+        playback.bufferedAttacks.length,
+        playback.highlights,
+      );
+      cb.onHudUpdate(playback.baseQi, playback.mult, playback.liveAttackPower);
       playback.beatIdx += 1;
     }
 
-    if (playback.clock >= tl.maxT + 0.65) {
-      playback.foeShownPower = playback.foeSim.power;
-      playback.phase = 'CLIMAX';
-      const cnt = Math.max(1, playback.bufferedAttacks.length);
-      playback.phaseTimer = cnt >= 4 ? 1.25 : cnt >= 2 ? 1.05 : 0.78;
+    if (playback.clock >= tl.maxT + 0.55) {
+      playback.liveAttackPower = tl.totalQi;
+      const hl = playback.highlights;
+      const specialSum = hl.critCount + hl.splitCount + hl.jumpCount + hl.forgedNames.length;
+      if (tl.totalQi >= opponent.maxCultivation * 1.35 || (hl.forgedNames.length > 0 && tl.totalQi >= opponent.maxCultivation * 0.85)) {
+        hl.powerTier = 'mythic';
+      } else if (tl.totalQi >= opponent.maxCultivation * 0.8 || playback.bufferedAttacks.length >= 4 || specialSum >= 4) {
+        hl.powerTier = 'mega';
+      } else if (tl.totalQi >= opponent.maxCultivation * 0.4 || playback.bufferedAttacks.length >= 2 || specialSum >= 1) {
+        hl.powerTier = 'strong';
+      } else {
+        hl.powerTier = 'normal';
+      }
+      cb.onLiveAttackUpdate?.(tl.totalQi, playback.baseQi, playback.mult, playback.bufferedAttacks.length, hl);
+
+      // 阶段 1：玩家先攻魔修（漫画分镜按实际触发招数、暴击/分光/升维特效与伤害档位动态生成）
+      playback.phase = 'PLAYER_CLIMAX';
+      playback.phaseTimer = hl.powerTier === 'mythic' ? 1.18 : hl.powerTier === 'mega' ? 1.02 : hl.powerTier === 'strong' ? 0.88 : 0.68;
+      cb.onPlayerClimaxStart?.(playback.bufferedAttacks, tl.totalQi, hl);
       cb.onClimaxStart?.(playback.bufferedAttacks, tl.totalQi, playback.clash);
     }
-  } else if (playback.phase === 'CLIMAX') {
+  } else if (playback.phase === 'PLAYER_CLIMAX') {
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
-      playback.phase = 'SALVO';
-      playback.phaseTimer = 0.68;
+      playback.phase = 'PLAYER_SALVO';
+      playback.phaseTimer = 0.62;
       playback.shownQi = tl.totalQi;
-      if (!playback.clashApplied) {
-        playback.clashApplied = true;
-        const cl = playback.clash;
-        if (cl.winner === 'player') {
-          opponent.cultivation = Math.max(0, opponent.cultivation - cl.foeLoss);
-          qi += cl.playerGain;
-          maxQi = Math.max(maxQi, qi);
-        } else {
-          qi = Math.max(0, qi - cl.playerLoss);
-        }
-      }
+      const strike = resolvePlayerStrike(tl.totalQi, opponent.cultivation, playback.drainRatioBonus);
+      playback.playerStrike = strike;
+      opponent.cultivation = Math.max(0, opponent.cultivation - strike.foeLoss);
+      qi += strike.playerGain;
+      maxQi = Math.max(maxQi, qi);
+      cb.onPlayerSalvoFire?.(playback.bufferedAttacks, tl.totalQi, playback.highlights, strike);
       cb.onSalvoFire?.(playback.bufferedAttacks, tl.totalQi, playback.clash);
       cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
     }
-  } else if (playback.phase === 'SALVO') {
+  } else if (playback.phase === 'PLAYER_SALVO') {
+    playback.phaseTimer -= dt;
+    if (playback.phaseTimer <= 0) {
+      if (opponent.cultivation <= 0) {
+        // 魔修已被玩家先手斩杀，跳过魔修反攻，直接进入夺宝结算！
+        playback.phase = 'HOLD';
+        playback.done = true;
+        playback.holdTimer = 0.52;
+      } else {
+        // 阶段 2：魔修存活，轮到魔修反攻玩家！
+        playback.foeShownPower = playback.foeSim.power;
+        playback.phase = 'FOE_CLIMAX';
+        playback.phaseTimer = playback.foeSim.attackCount >= 2 || playback.foeSim.evaluation.forgedRecipes.length > 0 ? 0.92 : 0.72;
+        cb.onFoeClimaxStart?.(playback.foeSim, opponent);
+      }
+    }
+  } else if (playback.phase === 'FOE_CLIMAX') {
+    playback.phaseTimer -= dt;
+    if (playback.phaseTimer <= 0) {
+      playback.phase = 'FOE_SALVO';
+      playback.phaseTimer = 0.56;
+      const fStrike = resolveFoeStrike(playback.foeSim.power, qi);
+      playback.foeStrike = fStrike;
+      qi = Math.max(0, qi - fStrike.playerLoss);
+      cb.onFoeSalvoFire?.(playback.foeSim, fStrike);
+      cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
+    }
+  } else if (playback.phase === 'FOE_SALVO') {
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
       playback.phase = 'HOLD';
       playback.done = true;
-      playback.holdTimer = 0.55;
+      playback.holdTimer = 0.48;
     }
   } else {
     playback.holdTimer -= dt;

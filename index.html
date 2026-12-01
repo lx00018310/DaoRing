@@ -3,209 +3,121 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DaoRing · 炼气篇</title>
+    <title>DaoRing · 五重进阶十二关</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@500;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/src/style.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/battle/battle.css" />
   </head>
   <body>
-    <div id="app" class="game-container">
-      <!-- 顶部：境界与破障指标栏 -->
-      <header class="hud-header">
-        <div class="hud-brand">
-          <h1 class="game-title">DaoRing <span class="sub-title">炼气篇</span></h1>
-          <div class="stage-stepper">
-            <span class="stage-step" id="step-1">炼气初期</span>
-            <span class="step-arrow">➔</span>
-            <span class="stage-step" id="step-2">炼气中期</span>
-            <span class="step-arrow">➔</span>
-            <span class="stage-step" id="step-3">炼气巅峰</span>
+    <div id="stage">
+      <canvas id="cv" width="1600" height="900" aria-label="青竹星轨十二关斗法舞台"></canvas>
+
+      <div class="hud-top">
+        <div class="panel left-panel">
+          <div class="title-row">
+            <span class="title" id="stage-title">第 1 关 · 炼气 · 一环开脉</span>
+            <span id="core-badge" class="core-badge">炼气初开</span>
+          </div>
+          <div class="qi-row">
+            <span class="qi-lab">我方修为</span>
+            <div class="bar"><i id="qi-fill"></i></div>
+            <b id="qi-txt">100</b>
+            <span class="cost-chip" id="cost-txt">运阵耗 6</span>
+          </div>
+          <div class="cult-row">
+            <span class="cult-lab">天材地宝</span>
+            <div id="treasures-bar" class="treasures-bar"></div>
+            <b id="cult-val" class="cult-val" style="display:none">0</b>
+            <div id="relics-bar" class="relics-bar"></div>
+          </div>
+          <div class="tool-row">
+            <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
+            <button type="button" class="cam-btn" id="btn-autofill" title="将手牌按增幅→传导→释放顺序一键布入新环空位">⚡ 速布新环</button>
+            <button type="button" class="cam-btn" id="btn-fuse" disabled>✦ 三合一生阶</button>
+            <button type="button" class="cam-btn gold-btn" id="btn-spy" title="神识窥探魔修的阵盘与天材地宝">👁 窥探魔修</button>
+            <button type="button" class="cam-btn" id="btn-flee" title="消耗少量修为遁走并重新搜寻本关魔修">💨 遁走换敌</button>
+            <select id="jump-stage" class="stage-select" title="快速切关测试各境界核心">
+              <option value="0">跳关预览：1关 炼气 (1环)</option>
+              <option value="1">2关 筑基 (2环)</option>
+              <option value="2">3关 筑基圆满 (3环)</option>
+              <option value="3">4关 金丹初结 (金丹+1环)</option>
+              <option value="4">5关 金丹中成 (金丹+2环)</option>
+              <option value="5">6关 金丹圆满 (金丹+3环)</option>
+              <option value="6">7关 元婴初生 (元婴+1环)</option>
+              <option value="7">8关 元婴出窍 (元婴+2环)</option>
+              <option value="8">9关 元婴圆满 (元婴+3环)</option>
+              <option value="9">10关 化神初悟 (神念+1环)</option>
+              <option value="10">11关 化神通天 (神念+2环)</option>
+              <option value="11">12关 化神问仙 (神念+3环)</option>
+            </select>
+            <button type="button" class="cam-btn" id="btn-mute">🔊 音效</button>
+            <button type="button" class="cam-btn" id="btn-reset">重修</button>
           </div>
         </div>
 
-        <div class="hud-stats">
-          <div class="stat-pill">
-            <span class="stat-name">真气池</span>
-            <span class="stat-val val-green" id="stat-qi">100</span>
+        <div class="panel score-panel">
+          <div class="foe-head">
+            <span id="foe-name">血魂宗 · 外门弟子</span>
+            <span class="th-pill" id="th-txt">魔修修为 55</span>
           </div>
-          <div class="stat-pill">
-            <span class="stat-name">破障阈值</span>
-            <span class="stat-val val-gold" id="stat-target">30</span>
+          <div class="bar red"><i id="foe-fill"></i></div>
+          <div class="foe-tr-row">
+            <span class="foe-ring-pill" id="foe-ring-badge">领先 1 环 · 2 环</span>
+            <div id="foe-treasures-bar" class="treasures-bar"></div>
           </div>
-          <div class="stat-pill">
-            <span class="stat-name">运转消耗</span>
-            <span class="stat-val val-purple" id="stat-cost">10</span>
+          <div class="score-row">
+            <span class="pill">基础气 <b id="calc-base">10</b></span>
+            <span class="pill gold">倍率 <b id="calc-mult">×1.00</b></span>
+            <span id="total-qi">0</span>
           </div>
+          <div class="sub-tip" id="window-tip">当前 1 环（9 位）· 对波胜出吸纳魔修 35% 修为</div>
         </div>
+      </div>
 
-        <div class="hud-tools">
-          <a id="link-battle" class="tool-btn" href="battle.html" aria-label="进入斗法模式" title="斗法模式：炼气 → 化神">⚔</a>
-          <button id="btn-audio" class="tool-btn" aria-label="静音" aria-pressed="false">🔊</button>
-          <button id="btn-toggle-log" class="tool-btn" aria-label="开发调试日志" aria-controls="dev-log-drawer" aria-expanded="false">📜</button>
-        </div>
-      </header>
+      <div id="hint" role="status">点击下方道韵布入星轨，点右侧「周天」破障过关！</div>
+      <div id="toast" aria-live="polite"></div>
 
-      <!-- 中部：法阵与打坐修士主舞台 -->
-      <main class="stage-main">
-        <div class="cave-mist"></div>
-        <div class="circle-stage" id="circle-stage">
-          <!-- SVG 矢量背景、连线轨道、修士剪影与破茧光效 -->
-          <svg class="stage-svg" viewBox="0 0 500 500" id="stage-svg" aria-hidden="true">
-            <defs>
-              <!-- 阵盘背景径向渐变 -->
-              <radialGradient id="grad-disk" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#0a1824" stop-opacity="0.8" />
-                <stop offset="70%" stop-color="#070f17" stop-opacity="0.95" />
-                <stop offset="100%" stop-color="#04080c" stop-opacity="1" />
-              </radialGradient>
-              <!-- 丹田金光滤镜 -->
-              <filter id="glow-gold" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-              <!-- 灵气青光滤镜 -->
-              <filter id="glow-cyan" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
+      <div id="dock">
+        <div id="hand"></div>
+        <button type="button" id="btn-run" class="run-orb">周天</button>
+      </div>
 
-            <!-- 阵盘古朴底盘与装饰符纹圈 -->
-            <circle cx="250" cy="250" r="236" class="svg-ring-outer" />
-            <circle cx="250" cy="250" r="170" class="svg-ring-track" />
-            <circle cx="250" cy="250" r="105" class="svg-ring-inner" />
-
-            <!-- 四槽之间的顺时针导引能量轨道 (0:上(250,80) -> 1:右(420,250) -> 2:下(250,420) -> 3:左(80,250)) -->
-            <path id="track-0-1" d="M 250 80 A 170 170 0 0 1 420 250" class="svg-orbit-path" />
-            <path id="track-1-2" d="M 420 250 A 170 170 0 0 1 250 420" class="svg-orbit-path" />
-            <path id="track-2-3" d="M 250 420 A 170 170 0 0 1 80 250" class="svg-orbit-path" />
-            <path id="track-3-0" d="M 80 250 A 170 170 0 0 1 250 80" class="svg-orbit-path" />
-
-            <!-- 终局演出：阵眼向阵心汇聚的 4 条余辉流光线 -->
-            <line x1="250" y1="80" x2="250" y2="250" class="converge-line" id="conv-0" />
-            <line x1="420" y1="250" x2="250" y2="250" class="converge-line" id="conv-1" />
-            <line x1="250" y1="420" x2="250" y2="250" class="converge-line" id="conv-2" />
-            <line x1="80" y1="250" x2="250" y2="250" class="converge-line" id="conv-3" />
-
-            <!-- 阵心视觉主体：打坐修士剪影群 (Center 250, 250) -->
-            <g id="cultivator-group" class="cultivator-group">
-              <!-- 修士打坐剪影 (无五官、盘坐、垂手结印) -->
-              <path class="cultivator-body" d="
-                M 250 190
-                C 243 190, 238 195, 238 202
-                C 238 210, 244 216, 250 216
-                C 256 216, 262 210, 262 202
-                C 262 195, 257 190, 250 190 Z
-                M 250 218
-                C 240 218, 226 226, 220 236
-                C 214 246, 212 260, 212 270
-                C 212 278, 218 285, 230 286
-                C 240 287, 246 280, 250 280
-                C 254 280, 260 287, 270 286
-                C 282 285, 288 278, 288 270
-                C 288 260, 286 246, 280 236
-                C 274 226, 260 218, 250 218 Z
-                M 205 285
-                C 210 280, 224 278, 236 284
-                C 244 288, 256 288, 264 284
-                C 276 278, 290 280, 295 285
-                C 298 288, 296 295, 284 296
-                C 268 297, 232 297, 216 296
-                C 204 295, 202 288, 205 285 Z
-              " />
-
-              <!-- 修士体内觉醒经脉 (督脉、冲脉、双臂手三阳/手三阴脉) -->
-              <g id="meridian-network" class="meridian-network">
-                <!-- 督脉/任脉 (丹田向上至泥丸宫) -->
-                <path d="M 250 262 L 250 205" class="meridian-path" id="meridian-main" />
-                <!-- 左右分枝入两肩双臂 -->
-                <path d="M 250 240 Q 232 242 224 265" class="meridian-path" id="meridian-arm-l" />
-                <path d="M 250 240 Q 268 242 276 265" class="meridian-path" id="meridian-arm-r" />
-                <!-- 左右结印下行气脉 -->
-                <path d="M 224 265 Q 238 278 250 272" class="meridian-path" id="meridian-hand-l" />
-                <path d="M 276 265 Q 262 278 250 272" class="meridian-path" id="meridian-hand-r" />
-              </g>
-
-              <!-- 丹田核心光核 (脐下三寸 250, 262) -->
-              <circle cx="250" cy="262" r="7" class="dantian-core" id="dantian-core" filter="url(#glow-cyan)" />
-
-              <!-- 破茧金光罩与裂纹 -->
-              <ellipse cx="250" cy="245" rx="55" ry="65" class="cocoon-hull" id="cocoon-hull" />
-              <g class="cocoon-cracks" id="cocoon-cracks">
-                <line x1="250" y1="180" x2="242" y2="215" class="crack-line" />
-                <line x1="242" y1="215" x2="258" y2="245" class="crack-line" />
-                <line x1="258" y1="245" x2="235" y2="280" class="crack-line" />
-                <line x1="205" y1="230" x2="235" y2="250" class="crack-line" />
-                <line x1="295" y1="230" x2="265" y2="250" class="crack-line" />
-              </g>
-
-              <!-- 周天贯通扩散冲击波 (同心圆) -->
-              <circle cx="250" cy="250" r="10" class="shockwave-ring" id="shockwave-ring-1" />
-              <circle cx="250" cy="250" r="10" class="shockwave-ring ring-lag" id="shockwave-ring-2" />
-            </g>
-            <text class="orbit-direction" x="365" y="104">↻ 顺时针</text>
-          </svg>
-
-          <!-- 四个环形阵眼（覆盖在 SVG 之上，确保高响应度触摸点击） -->
-          <div class="slots-container" id="slots-container">
-            <button class="slot-node slot-pos-0" id="slot-0" type="button"></button>
-            <button class="slot-node slot-pos-1" id="slot-1" type="button"></button>
-            <button class="slot-node slot-pos-2" id="slot-2" type="button"></button>
-            <button class="slot-node slot-pos-3" id="slot-3" type="button"></button>
-          </div>
-          <svg class="stage-svg pulse-svg" viewBox="0 0 500 500" aria-hidden="true">
-            <g id="energy-pulses"></g>
-          </svg>
-
-          <!-- 运转数字爆发浮层（视觉焦点） -->
-          <div class="burst-overlay" id="burst-overlay">
-            <div class="burst-delta" id="burst-delta"></div>
-            <div class="burst-total" id="burst-total"></div>
-            <div class="burst-compare" id="burst-compare"></div>
-          </div>
-          <div class="finale-title" id="finale-title" hidden>炼气圆满</div>
-        </div>
-      </main>
-
-      <!-- 底部：手牌、操作按钮与新手提示 -->
-      <footer class="hud-footer">
-        <div class="hint-bar" id="hint-bar">
-          点击手牌选中 · 放入阵眼（消耗1）· 点击已有槽位可选择覆盖
-        </div>
-
-        <p class="action-feedback" id="action-feedback" role="status" hidden></p>
-        <div class="hand-deck" id="hand-deck"></div>
-
-        <div class="action-dock">
-          <button id="btn-reset" class="btn btn-secondary">重修一局</button>
-          <button id="btn-skip" class="btn btn-warning" style="display: none;">跳过动画</button>
-          <button id="btn-run" class="btn btn-primary btn-run-large">运转周天</button>
-        </div>
-      </footer>
-
-      <!-- 侧边抽屉：开发调试日志（默认隐藏） -->
-      <aside class="dev-log-drawer" id="dev-log-drawer" hidden>
-        <div class="drawer-header">
-          <h3>运转引擎实时日志</h3>
-          <button id="btn-export-log" type="button" class="btn btn-secondary">导出试玩记录</button>
-          <button id="btn-close-log" class="btn-icon" aria-label="关闭调试日志">✕</button>
-        </div>
-        <div class="drawer-body" id="log"></div>
+      <!-- 右侧实时攻击值面板（随每次道韵触发持续飙升） -->
+      <aside id="live-atk-hud" class="live-atk-hud" aria-live="polite">
+        <div class="atk-kicker">本轮攻击值</div>
+        <div class="atk-num" id="live-atk-val">0</div>
+        <div class="atk-formula" id="live-atk-formula">气 10 × 1.00</div>
+        <div class="atk-sub" id="live-atk-sub">已蓄 0 招</div>
+        <div class="atk-tags" id="live-atk-tags"></div>
       </aside>
 
-      <!-- 通关与结算模态弹窗 -->
-      <dialog class="modal-layer" id="modal-layer" aria-labelledby="modal-title">
-        <div class="modal-card" id="modal-card"></div>
-      </dialog>
-    </div>
+      <!-- 兼容连击提示锚点 -->
+      <div id="combo-hud" class="combo-hud" hidden aria-live="polite">
+        <div class="combo-num" id="combo-num">1</div>
+        <div class="combo-lab" id="combo-lab">蓄势招数</div>
+        <div class="combo-finisher" id="combo-finisher" hidden>连携终结！</div>
+      </div>
 
-    <script type="module" src="/src/main.ts"></script>
+      <!-- 对手/主角发招：21:9 漫画镜头拉近特写层 -->
+      <div id="cutin" hidden aria-hidden="true">
+        <div class="cutin-band">
+          <img id="cutin-img" src="" alt="" draggable="false" />
+          <div class="cutin-speedlines"></div>
+          <div class="cutin-vignette"></div>
+          <div class="cutin-meta">
+            <span id="cutin-foe"></span>
+            <b id="cutin-skill"></b>
+          </div>
+        </div>
+      </div>
+
+      <!-- 多招蓄满：漫画多格斜切拼接高潮演出层 -->
+      <div id="manga-climax" class="manga-climax" hidden aria-hidden="true"></div>
+
+      <!-- 过关道韵秘匣 / 成仙 / 陨落弹窗 -->
+      <div id="modal" hidden></div>
+    </div>
+    <script type="module" src="/src/battle/main.ts"></script>
   </body>
 </html>

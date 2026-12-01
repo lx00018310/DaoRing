@@ -10,7 +10,9 @@ import {
   hideMangaClimax,
   openEndModal,
   playHeroCutIn,
-  playMangaClimax,
+  playFoeMangaClimax,
+  playPlayerMangaClimax,
+  resetLiveAttackHud,
   resetComboCounter,
   updateComboCounter,
   openRewardModal,
@@ -22,11 +24,12 @@ import {
   setHint,
   toast,
   updateHud,
+  updateLiveAttackHud,
   updateZoomButtonLabel,
 } from './hud';
 import { bindCanvasInput, setZoom } from './input';
 import {
-  STAGE_H, STAGE_W, clearVisualEffects, fireBufferedSalvo, getEffectiveDt, handleBeatVisual,
+  STAGE_H, STAGE_W, clearVisualEffects, fireFoeSalvo, firePlayerSalvo, getEffectiveDt, handleBeatVisual,
   initRenderer, render, sparkEmptyConduit, triggerFormationRise, updateVisuals,
 } from './render';
 import { sfx } from './sfx';
@@ -58,6 +61,7 @@ function startNewRun(): void {
   clearVisualEffects();
   resetDisplayedCultivation();
   resetComboCounter();
+  resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
   jumpSelect.value = '0';
@@ -76,6 +80,7 @@ function onRunClick(): void {
   setZoom(false, updateZoomButtonLabel);
   clearVisualEffects();
   resetComboCounter();
+  resetLiveAttackHud();
   hideMangaClimax();
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   setHint('周天流光运转中：主动技先蓄势暂存，收官瞬间漫画分镜全军齐射！');
@@ -131,6 +136,7 @@ jumpSelect.addEventListener('change', () => {
   clearVisualEffects();
   resetDisplayedCultivation();
   resetComboCounter();
+  resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
@@ -162,18 +168,30 @@ function loop(now: number): void {
       const sumQi = all.reduce((acc, a) => acc + a.qi, 0);
       updateComboCounter(all.length, sumQi);
     },
-    onClimaxStart: (attacks, totalQi, clash) => {
-      sfx.win();
-      playMangaClimax(attacks, totalQi, clash);
-      setHint(`双方威压碰撞：我方 ${totalQi} VS 魔修 ${clash.foePower}！`);
+    onLiveAttackUpdate: (livePower, base, mult, attackCount, highlights) => {
+      updateLiveAttackHud(livePower, base, mult, attackCount, highlights);
     },
-    onSalvoFire: (attacks, totalQi, clash) => {
+    onPlayerClimaxStart: (attacks, totalQi, highlights) => {
+      sfx.win();
+      playPlayerMangaClimax(attacks, totalQi, highlights);
+      setHint(`我方先手爆发！总攻击值 ${totalQi}，即将全军齐射！`);
+    },
+    onPlayerSalvoFire: (attacks, totalQi, highlights, strike) => {
       hideMangaClimax();
-      fireBufferedSalvo(attacks, totalQi, clash);
+      firePlayerSalvo(attacks, totalQi, highlights, strike);
+    },
+    onFoeClimaxStart: (foeSim, foe) => {
+      sfx.thunder();
+      playFoeMangaClimax(foeSim, foe);
+      setHint(`${foe.name} 未曾陨落，正在催动高一环魔阵反攻！`);
+    },
+    onFoeSalvoFire: (foeSim, strike) => {
+      hideMangaClimax();
+      fireFoeSalvo(foeSim, strike);
     },
     onHudUpdate: updateHud,
     onCultivationChanged: animateTotalCultivation,
-    onPlaybackComplete: (finalQi, outcome, clash) => {
+    onPlaybackComplete: (finalQi, outcome) => {
       finishComboCounter(lastReleaseStreak); lastReleaseStreak = 0;
       updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, finalQi);
       if (outcome === 'ASCENDED') {
@@ -185,13 +203,9 @@ function loop(now: number): void {
       } else if (outcome === 'FALLEN') {
         sfx.fail();
         openEndModal(false, startNewRun);
-      } else if (outcome === 'CONTINUE') {
-        toast(`对波胜出！削减魔修 ${clash.foeLoss} 修为，炼化吸纳 +${clash.playerGain} 修为！`, 3200);
-        setHint('魔修尚余残喘，可调整阵盘再催「周天」一举斩杀夺宝！');
       } else {
-        sfx.fail();
-        toast(`对波落于下风（${clash.playerPower} vs ${clash.foePower}），损修为 ${clash.playerLoss}！可调阵再战或「遁走换敌」。`, 3400);
-        setHint('点「👁 窥探魔修」摸清对面阵法后微调道韵顺序，即可越阶反杀！');
+        toast('本轮交锋已毕！可调整阵盘位置，再催「周天」斩杀夺宝。', 2800);
+        setHint('点「👁 窥探魔修」可随时查看对手阵盘与天材地宝，微调道韵顺序后再战！');
       }
     },
   });

@@ -44,7 +44,25 @@ export interface OpponentTurnSim {
   power: number;
   skillName: string;
   attackCount: number;
+  critCount: number;
+  splitCount: number;
+  jumpCount: number;
+  attackKinds: ('sword' | 'burst')[];
   evaluation: TreasureEvaluation;
+}
+
+export interface PlayerStrikeResult {
+  playerPower: number;
+  foeLoss: number;
+  playerGain: number;
+  drainRatio: number;
+  foeDefeated: boolean;
+}
+
+export interface FoeStrikeResult {
+  foePower: number;
+  playerLoss: number;
+  playerFallen: boolean;
 }
 
 export interface ClashResult {
@@ -182,13 +200,63 @@ export function simulateOpponentTurn(
     treasureMods: opponent.evaluation.modifiers,
   });
   const rawPower = Math.max(18, sim.turnQiGenerated);
-  // 若首关魔修随机暴击过高，限制在其估算威压 1.25 倍内，防止首关死局
   const power = opponent.unlockedRings <= 2 ? Math.min(rawPower, Math.round(opponent.estimatedPower * 1.25)) : rawPower;
+
+  let critCount = 0;
+  let splitCount = 0;
+  let jumpCount = 0;
+  const attackKinds: ('sword' | 'burst')[] = [];
+  for (const entry of sim.logs) {
+    if (entry.isCrit) critCount += 1;
+    if (entry.action === 'CHAIN_SPLIT') splitCount += 1;
+    if (entry.action === 'FORCE_JUMP' && entry.toRing !== undefined) jumpCount += 1;
+    if (entry.action === 'RELEASE') {
+      attackKinds.push(entry.detail.includes('剑') ? 'sword' : 'burst');
+    }
+  }
+  if (attackKinds.length === 0) attackKinds.push('burst');
+
   return {
     power,
     skillName: opponent.skillName,
     attackCount: Math.max(1, sim.releasedCount),
+    critCount,
+    splitCount,
+    jumpCount,
+    attackKinds,
     evaluation: opponent.evaluation,
+  };
+}
+
+/** 顺序结算第 1 段：玩家先攻魔修（扣减魔修修为，并炼化吸纳其中 35%~60% 归己） */
+export function resolvePlayerStrike(
+  playerPower: number,
+  foeCult: number,
+  drainRatioBonus = 0,
+): PlayerStrikeResult {
+  const drainRatio = Math.min(0.6, Math.max(0.2, 0.35 + drainRatioBonus));
+  const foeLoss = Math.min(foeCult, Math.max(0, playerPower));
+  const playerGain = Math.round(foeLoss * drainRatio);
+  return {
+    playerPower,
+    foeLoss,
+    playerGain,
+    drainRatio,
+    foeDefeated: foeCult - foeLoss <= 0,
+  };
+}
+
+/** 顺序结算第 2 段：若魔修存活，魔修反攻玩家（单次最多扣玩家当前修为 45% 防一刀暴毙） */
+export function resolveFoeStrike(
+  foePower: number,
+  playerCult: number,
+): FoeStrikeResult {
+  const safetyCap = Math.max(12, Math.round(playerCult * 0.45));
+  const playerLoss = Math.min(playerCult, Math.min(Math.max(0, foePower), safetyCap));
+  return {
+    foePower,
+    playerLoss,
+    playerFallen: playerCult - playerLoss <= 0,
   };
 }
 
