@@ -60,6 +60,8 @@ function startNewRun(): void {
   jumpSelect.value = '0';
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
+  // 法阵升起开场动效：仅在本局棋盘首次出现时播放一次，不随每回合「周天」重放
+  triggerFormationRise();
   setHint('第 1 关·炼气开脉（1 环 9 位）：选下方道韵布阵，空位默认可传导，点「周天」破障！');
 }
 
@@ -71,7 +73,6 @@ function onRunClick(): void {
   setZoom(false, updateZoomButtonLabel);
   clearVisualEffects();
   resetComboCounter();
-  triggerFormationRise();
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   setHint('周天极速运转中：未触发道韵暗态，命中瞬间高亮点爆！');
   sfx.chime(2);
@@ -102,6 +103,8 @@ jumpSelect.addEventListener('change', () => {
   $('modal').hidden = true;
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
+  // 跳关（仅 QA/调试下拉框）同样会重建全新棋盘，补放一次升起冨效
+  triggerFormationRise();
   if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关：前 ${rule.lockedRings} 环已凝聚为「${rule.coreName}」（不可更改）`);
 });
 $('btn-mute').addEventListener('click', (e) => {
