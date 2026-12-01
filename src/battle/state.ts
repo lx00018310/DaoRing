@@ -142,6 +142,7 @@ export interface LootOffer {
 
 export interface BattleStateSnapshot {
   readonly stageIndex: number;
+  readonly isStagePreview: boolean;
   readonly qi: number;
   readonly maxQi: number;
   readonly cultivation: number;
@@ -173,6 +174,7 @@ const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '�
 export const CULTIVATION_MILESTONES = [1e4, 1e5, 1e6, 1e7, 1e8] as const;
 
 let stageIndex = 0;
+let isStagePreview = false;
 let qi = 100;
 let maxQi = 100;
 let maxSingleQi = 0;
@@ -218,6 +220,7 @@ export function currentRule(): StageRule {
 export function getBattleState(): BattleStateSnapshot {
   return {
     stageIndex,
+    isStagePreview,
     qi,
     maxQi,
     cultivation: qi,
@@ -274,19 +277,12 @@ export function stepCamera(dt: number): void {
   camera.panX += (camera.targetPanX - camera.panX) * k;
 }
 
-export function startNewRunState(rng: () => number = Math.random): void {
-  const profile = loadKarmaProfile();
-  const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
-
-  stageIndex = 0;
-  maxQi = 100 + bonuses.initialQi;
-  qi = maxQi;
+function resetRunProgress(preview: boolean): void {
+  isStagePreview = preview;
   maxSingleQi = 0;
   totalCultivation = 0;
   runStats = emptyStats();
   relics = [];
-  const openTr = ALL_TREASURE_IDS[Math.floor(rng() * ALL_TREASURE_IDS.length) % ALL_TREASURE_IDS.length];
-  treasures = [openTr];
   pendingRelicChoices = [];
   pendingLoot = null;
   ledger = [];
@@ -295,6 +291,22 @@ export function startNewRunState(rng: () => number = Math.random): void {
   rewardRerollsLeft = 1;
   karmaSettled = null;
   runStatus = 'PLAYING';
+  selectedCardUid = null;
+  hoveredSlot = null;
+  inspectedSlot = null;
+  playback = null;
+}
+
+export function startNewRunState(rng: () => number = Math.random): void {
+  const profile = loadKarmaProfile();
+  const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
+
+  resetRunProgress(false);
+  stageIndex = 0;
+  maxQi = 100 + bonuses.initialQi;
+  qi = maxQi;
+  const openTr = ALL_TREASURE_IDS[Math.floor(rng() * ALL_TREASURE_IDS.length) % ALL_TREASURE_IDS.length];
+  treasures = [openTr];
   board = createTwelveRingBoard(1);
   hand = createOpeningHand();
   opponent = generateOpponent(0, 1, rng);
@@ -303,29 +315,18 @@ export function startNewRunState(rng: () => number = Math.random): void {
     const id = ALL_DAO_IDS[Math.floor(rng() * ALL_DAO_IDS.length)];
     hand.push(createDao(id, 1, nextStageUid('talent_hand')));
   }
-
-  selectedCardUid = null;
-  inspectedSlot = null;
-  playback = null;
 }
 
 export function jumpToStageState(targetIdx: number): StageRule {
   const profile = loadKarmaProfile();
   const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
+  resetRunProgress(true);
   stageIndex = Math.max(0, Math.min(TOTAL_STAGES - 1, targetIdx));
   const rule = currentRule();
   maxQi = Math.max(100 + rule.realmIndex * 90, Math.round(rule.foePowerTarget * 0.4)) + bonuses.initialQi;
   qi = maxQi;
-  runStatus = 'PLAYING';
-  pendingRelicChoices = [];
-  pendingLoot = null;
   const trCount = Math.min(4, 1 + rule.realmIndex);
   treasures = ALL_TREASURE_IDS.slice(0, trCount);
-  ledger = [];
-  lastTurnSummary = null;
-  lastClearOverkill = false;
-  rewardRerollsLeft = 1;
-  karmaSettled = null;
   board = createTwelveRingBoard(rule.unlockedRings);
   opponent = generateOpponent(stageIndex, rule.unlockedRings);
 
@@ -356,9 +357,6 @@ export function jumpToStageState(targetIdx: number): StageRule {
     createDao('dao_sword', lv, nextStageUid('h')),
     createDao('dao_burst', lv, nextStageUid('h')),
   ];
-  selectedCardUid = null;
-  inspectedSlot = null;
-  playback = null;
   return rule;
 }
 
@@ -465,6 +463,11 @@ export function applyFoeCounterDamage(counter: number): boolean {
 /** 单局结束时结算功德并持久化写入存档（幂等） */
 export function settleCurrentRunKarma(ascended: boolean): KarmaResult {
   if (karmaSettled) return karmaSettled;
+  const profile = loadKarmaProfile();
+  if (isStagePreview) {
+    karmaSettled = { karmaGained: 0, profile };
+    return karmaSettled;
+  }
   const rule = currentRule();
   const fakeGameState: GameState = {
     realm: rule.realmIndex,
@@ -473,7 +476,7 @@ export function settleCurrentRunKarma(ascended: boolean): KarmaResult {
     stageThreshold: opponent.maxCultivation,
     turnCountInStage: 1,
     nextQiCost: rule.turnCost,
-    appliedTalents: loadKarmaProfile().unlockedTalents,
+    appliedTalents: profile.unlockedTalents,
     board,
     hand,
     relics,
@@ -484,7 +487,6 @@ export function settleCurrentRunKarma(ascended: boolean): KarmaResult {
     isVictory: ascended,
     runStats: { ...runStats },
   };
-  const profile = loadKarmaProfile();
   const { karmaGained, updatedProfile } = settleRunKarma(fakeGameState, profile);
   saveKarmaProfile(updatedProfile);
   karmaSettled = { karmaGained, profile: updatedProfile };

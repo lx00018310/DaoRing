@@ -72,8 +72,6 @@ interface AscendBeam {
 }
 
 let ctx: CanvasRenderingContext2D | null = null;
-const bgImg = new Image();
-bgImg.src = 'assets/battle/bg_martial_plaza.webp';
 const heroImg = new Image();
 heroImg.src = 'assets/battle/hero_ots.webp';
 
@@ -82,6 +80,14 @@ function loadImg(src: string): HTMLImageElement {
   i.src = src;
   return i;
 }
+
+const realmBackgrounds = [
+  'bg_realm_qi_courtyard.webp',
+  'bg_realm_foundation_moonwater.webp',
+  'bg_realm_core_forge.webp',
+  'bg_realm_soul_stele.webp',
+  'bg_realm_divine_trial.webp',
+].map((file) => loadImg(`assets/battle/${file}`));
 
 const foeImgs: Record<FoeArt, HTMLImageElement> = {
   elder: loadImg(`assets/battle/${FOE_ART_FILES.elder}`),
@@ -1355,7 +1361,10 @@ export function render(): void {
   c.scale(st.camera.zoom, st.camera.zoom);
   c.translate(-cx, -cy);
 
-  if (bgImg.complete && bgImg.naturalWidth > 0) c.drawImage(bgImg, 0, 0, STAGE_W, STAGE_H);
+  const background = realmBackgrounds[rule.realmIndex];
+  if (background.complete && background.naturalWidth > 0) {
+    c.drawImage(background, 0, 0, STAGE_W, STAGE_H);
+  }
   c.fillStyle = 'rgba(10, 18, 24, 0.22)';
   c.fillRect(0, 0, STAGE_W, STAGE_H);
 

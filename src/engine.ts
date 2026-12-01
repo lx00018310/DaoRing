@@ -16,6 +16,7 @@ import {
 } from './config';
 import type {
   DaoCategory,
+  DaoRhyme,
   EnergyPulse,
   GameState,
   RelicModifiers,
@@ -26,6 +27,8 @@ import type {
   TribulationConfig,
 } from './types';
 
+import { findConfluence, PALACES, type QiStamp, type SealIntent } from './battle/bagua';
+
 type Rng = () => number;
 
 export interface SimulationOptions {
@@ -35,6 +38,8 @@ export interface SimulationOptions {
   fullCycleMode?: boolean;
   /** 天材地宝与双层组合汇总加成（玩家与对称魔修共享） */
   treasureMods?: TreasureModifiers;
+  /** 金丹演武，共用逻辑拍。无封宫预告时可模拟魔修自身阵盘。 */
+  goldenCore?: { intent?: SealIntent };
 }
 
 /** 汇总所装配灵宝的加成系数 */
@@ -101,6 +106,13 @@ export function simulateBoardTick(
   const logs: SimulationLogEntry[] = [];
   let seq = 0;
   let tick = 0;
+  const goldenCore = options.goldenCore;
+  const intent = goldenCore?.intent;
+  let broken = false;
+  let sealed = false;
+  let combined = false;
+  let stamps: QiStamp[] = [];
+  const usedGates = new Set<string>();
 
   const relicMods = aggregateRelicModifiers(options.relics);
   const tMods: TreasureModifiers = options.treasureMods ?? {};
@@ -114,6 +126,7 @@ export function simulateBoardTick(
   ): void => {
     logs.push({
       seq: seq++,
+      ...(goldenCore && { beat: tick }),
       pulseId: p.id,
       ringIdx: p.ringIdx,
       slotIdx: p.slotIdx,
@@ -123,7 +136,7 @@ export function simulateBoardTick(
     });
   };
 
-  const fullCycle = !!options.fullCycleMode;
+  const fullCycle = !!(options.fullCycleMode || goldenCore);
   const maxPulsesLimit = fullCycle ? 10 : BOARD.maxPulses;
   const unlockedRings = board.filter((r) => r.unlocked).length;
   const initPulse = makeInitialPulse(relicMods, trib);
@@ -138,16 +151,63 @@ export function simulateBoardTick(
   let releasedCount = 0;
   let expiredCount = 0;
 
-  while (activeQueue.length > 0 && tick < BOARD.maxTicksPerTurn) {
-    tick += 1;
-    const pulse = activeQueue.shift()!;
+  function release(node: DaoRhyme, pulse: EnergyPulse, contributions?: [number, number]): void {
+    const effect = getDaoConfig(node.configId).effect;
+    const params = getLevelParams(node.configId, node.level);
+    const isMono = checkRingResonance(board[pulse.ringIdx]).isMono;
+    const resonanceFactor = isMono ? 1.25 : 1;
+    const power = contributions ? contributions[0] + contributions[1] : pulse.baseQi * pulse.multiplier;
+    let factor =
+      (params.releaseFactor ?? 1) +
+      (relicMods.releaseFactorBonus ?? 0) +
+      (tMods.releaseFactorBonus ?? 0) +
+      (effect === 'RELEASE_SWORD' ? (tMods.swordFactorBonus ?? 0) : (tMods.burstFactorBonus ?? 0));
+    if (effect === 'RELEASE_SWORD') {
+      const effTtl = fullCycle ? Math.min(pulse.ttl, BOARD.initialTtl + (relicMods.ttlBonus ?? 0)) : pulse.ttl;
+      factor *= 1 + (params.ttlBonusFactor ?? 0) * effTtl;
+    }
+    // 极尽升华连携：上一步若是增幅，释放系数额外 +0.2
+    if (pulse.lastCategory === 'AMPLIFY') {
+      factor += 0.2;
+      log(pulse, 'SYNERGY', `【道法连携·极尽升华】增幅直入释放，系数+0.2`, {
+        releaseFactorDelta: 0.2,
+      });
+    }
+    // 天劫释放加成
+    if (trib?.modifiers.releaseMultiplierBonus) {
+      factor *= 1 + trib.modifiers.releaseMultiplierBonus;
+    }
+    // 同环纯色共鸣与天材地宝总威压倍率
+    factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
+
+    const qi = Math.floor(power * factor);
+    turnQiGenerated += qi;
+    releasedCount += 1;
+    log(
+      pulse,
+      'RELEASE',
+      `${node.name}(LV${node.level})${isMono ? '【共鸣】' : ''} · ${contributions ? '(' + contributions.join(' + ') + ')' : pulse.baseQi + ' × ' + pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
+      { qiDelta: qi, ...(contributions && { contributions }) },
+    );
+    if (intent && !broken && tick < intent.beat && pulse.slotIdx === intent.slot) {
+      broken = true;
+      log(pulse, 'BREAK_SEAL', `第${tick}拍于${PALACES[intent.slot]}宫出手，封招已破`);
+    }
+  }
+
+  function visit(pulse: EnergyPulse): void {
+    const arrivalRing = pulse.ringIdx;
+    const arrivalSlot = pulse.slotIdx;
     const ring = board[pulse.ringIdx];
 
     let forcedCrossRing = false;
     let skipTtlDecay = false;
 
     // ---------- 步骤 A：触发当前槽位道韵 ----------
-    const node = ring.slots[pulse.slotIdx];
+    const silenced = sealed && arrivalRing === 2 && arrivalSlot === intent?.slot;
+    const node = silenced ? null : ring.slots[arrivalSlot];
+    if (goldenCore) log(pulse, 'ARRIVAL', '气束抵达');
+    if (silenced && ring.slots[arrivalSlot]) log(pulse, 'SILENCED', '封宫，阵眼未能发动');
     if (node !== null) {
       const cfg = getDaoConfig(node.configId);
       const params = getLevelParams(node.configId, node.level);
@@ -171,40 +231,9 @@ export function simulateBoardTick(
         // ---- 释放类 ----
         case 'RELEASE_BURST':
         case 'RELEASE_SWORD': {
-          let factor =
-            (params.releaseFactor ?? 1) +
-            (relicMods.releaseFactorBonus ?? 0) +
-            (tMods.releaseFactorBonus ?? 0) +
-            (cfg.effect === 'RELEASE_SWORD' ? (tMods.swordFactorBonus ?? 0) : (tMods.burstFactorBonus ?? 0));
-          if (cfg.effect === 'RELEASE_SWORD') {
-            const effTtl = fullCycle ? Math.min(pulse.ttl, BOARD.initialTtl + (relicMods.ttlBonus ?? 0)) : pulse.ttl;
-            factor *= 1 + (params.ttlBonusFactor ?? 0) * effTtl;
-          }
-          // 极尽升华连携：上一步若是增幅，释放系数额外 +0.2
-          if (pulse.lastCategory === 'AMPLIFY') {
-            factor += 0.2;
-            log(pulse, 'SYNERGY', `【道法连携·极尽升华】增幅直入释放，系数+0.2`, {
-              releaseFactorDelta: 0.2,
-            });
-          }
-          // 天劫释放加成
-          if (trib?.modifiers.releaseMultiplierBonus) {
-            factor *= 1 + trib.modifiers.releaseMultiplierBonus;
-          }
-          // 同环纯色共鸣与天材地宝总威压倍率
-          factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
-
-          const qi = Math.floor(pulse.baseQi * pulse.multiplier * factor);
-          turnQiGenerated += qi;
-          releasedCount += 1;
-          log(
-            pulse,
-            'RELEASE',
-            `${node.name}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
-            { qiDelta: qi },
-          );
+          release(node, pulse);
           if (fullCycle) break; // 全环模式下释放后继续走完本环并升维
-          continue; // 经典模式能量束终结
+          return; // 经典模式能量束终结
         }
 
         // ---- 增幅类 ----
@@ -260,7 +289,8 @@ export function simulateBoardTick(
           const jumpChance = Math.min(0.95, (params.jumpChance ?? 1) + (tMods.jumpChanceBonus ?? 0));
           const jumpMult = (params.jumpMultFactor ?? 1) + (tMods.jumpMultBonus ?? 0);
           const canJump = pulse.ringIdx + 1 < unlockedRings;
-          if (canJump && rng() < jumpChance) {
+          if (canJump && (goldenCore ? !usedGates.has(node.uid) : rng() < jumpChance)) {
+            if (goldenCore) usedGates.add(node.uid);
             const nextRing = board[pulse.ringIdx + 1];
             let jumpGain: number | undefined;
             if (fullCycle) {
@@ -290,7 +320,7 @@ export function simulateBoardTick(
 
             const fromR = pulse.ringIdx;
             const fromS = pulse.slotIdx;
-            pulse.slotIdx = Math.floor((pulse.slotIdx * nextRing.maxSlots) / ring.maxSlots);
+            pulse.slotIdx = goldenCore ? (fromS + 1) % nextRing.maxSlots : Math.floor((fromS * nextRing.maxSlots) / ring.maxSlots);
             pulse.ringIdx += 1;
             pulse.stepsInCurrentRing = 0;
             pulse.jumpCount += 1;
@@ -300,7 +330,7 @@ export function simulateBoardTick(
             log(
               pulse,
               'FORCE_JUMP',
-              `${node.name} · 概率跃迁成功→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · 倍率${jumpEffect}→${pulse.multiplier.toFixed(2)} · baseQi=${pulse.baseQi}（免TTL）`,
+              `${node.name} · ${goldenCore ? '首束升维' : '概率跃迁成功'}→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · 倍率${jumpEffect}→${pulse.multiplier.toFixed(2)} · baseQi=${pulse.baseQi}（免TTL）`,
               {
                 fromRing: fromR,
                 fromSlot: fromS,
@@ -312,7 +342,7 @@ export function simulateBoardTick(
               },
             );
           } else {
-            const reason = canJump ? '未触发跃迁·原环顺传' : '已在最外环·原环顺传';
+            const reason = !canJump ? '已在最外环·原环顺传' : goldenCore ? '本眼已引渡首束·原环顺传' : '未触发跃迁·原环顺传';
             log(pulse, 'FORCE_JUMP', `${node.name} · ${reason} · baseQi=${pulse.baseQi}`, {
               baseQiDelta: params.baseQiBonus ?? 0,
             });
@@ -350,6 +380,7 @@ export function simulateBoardTick(
           const splitCount = guaranteed + extra;
           const spawnedIds: string[] = [];
           const spawnedSlots: number[] = [];
+          const spawnedRings: number[] = [];
           const spawnedPower = fullCycle
             ? {
                 baseQi: Math.max(10, Math.round(pulse.baseQi * 0.5)),
@@ -361,23 +392,31 @@ export function simulateBoardTick(
               log(pulse, 'SPLIT_LIMIT', `衍生能量已达上限 ${maxPulsesLimit}，停止分裂`);
               break;
             }
-            const sIdx = (pulse.slotIdx + 1 + i) % ring.maxSlots;
+            const finishedRing = !!goldenCore && pulse.stepsInCurrentRing + 1 >= ring.maxSlots;
+            const childRing = pulse.ringIdx + Number(finishedRing);
+            if (finishedRing && childRing >= unlockedRings) break;
+            const sIdx = finishedRing ? i % board[childRing].maxSlots : (pulse.slotIdx + 1 + i) % ring.maxSlots;
             const cloneId = `P${totalSpawned}`;
             const clone: EnergyPulse = {
               ...pulse,
               ...spawnedPower,
               id: cloneId,
+              ringIdx: childRing,
               slotIdx: sIdx,
+              jumpCount: pulse.jumpCount + Number(finishedRing),
+              stepsInCurrentRing: finishedRing ? 0 : pulse.stepsInCurrentRing + Number(!!goldenCore),
               ttl: fullCycle ? Math.min(pulse.ttl, 5) : pulse.ttl,
             };
             activeQueue.push(clone);
             totalSpawned += 1;
             spawnedIds.push(cloneId);
             spawnedSlots.push(sIdx);
+            spawnedRings.push(childRing);
           }
           log(pulse, 'CHAIN_SPLIT', `${node.name} · 分裂${spawnedIds.length}股（额外${(extraChance * 100).toFixed(0)}%）`, {
             spawnedPulseIds: spawnedIds,
             spawnedSlots,
+            ...(goldenCore && { spawnedRings }),
             spawnedPower,
           });
           break;
@@ -385,6 +424,10 @@ export function simulateBoardTick(
       }
 
       pulse.lastCategory = node.category;
+    }
+
+    if (goldenCore && !combined && arrivalRing < 2) {
+      stamps.push({ beat: tick, pulse: { ...pulse, ringIdx: arrivalRing, slotIdx: arrivalSlot } });
     }
 
     // ---------- 步骤 B：步数寿命衰减 ----------
@@ -397,7 +440,7 @@ export function simulateBoardTick(
         if (pulse.ttl <= 0) {
           expiredCount += 1;
           log(pulse, 'EXPIRE', '步数耗尽消散（得分 0）');
-          continue;
+          return;
         }
       }
     }
@@ -437,7 +480,7 @@ export function simulateBoardTick(
         } else if (fullCycle) {
           expiredCount += 1;
           log(pulse, 'EXPIRE', '周天全环圆满归元');
-          continue;
+          return;
         } else {
           pulse.slotIdx = (pulse.slotIdx + 1) % currentRing.maxSlots;
           log(pulse, 'OUTER_LOOP', `最外环巡航→Slot${pulse.slotIdx}`, {
@@ -459,6 +502,33 @@ export function simulateBoardTick(
     }
 
     activeQueue.push(pulse);
+  }
+
+  while ((activeQueue.length || (intent && !broken && !sealed)) && tick < BOARD.maxTicksPerTurn) {
+    tick++;
+    if (!goldenCore) {
+      visit(activeQueue.shift()!);
+      continue;
+    }
+    if (intent && tick === intent.beat && !broken) {
+      sealed = true;
+      log({ ...initPulse, ringIdx: 2, slotIdx: intent.slot }, 'SEAL', `第${tick}拍封外${PALACES[intent.slot]}`);
+    }
+    // 冻结本拍到达者。访问途中生成的气束只参与下一拍。
+    const arrivals = activeQueue.splice(0).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    stamps = stamps.filter(s => s.beat === tick - 1);
+    for (const pulse of arrivals) visit(pulse);
+    if (combined) continue;
+    const pair = findConfluence(stamps, tick, board, sealed ? intent?.slot : undefined);
+    if (!pair) continue;
+    combined = true;
+    const [inner, middle] = pair.map(s => s.pulse);
+    const powers: [number, number] = [inner.baseQi * inner.multiplier, middle.baseQi * middle.multiplier];
+    const strongest = powers[0] === powers[1]
+      ? (Number(inner.id.slice(1)) < Number(middle.id.slice(1)) ? inner : middle)
+      : (powers[0] > powers[1] ? inner : middle);
+    const target = { ...strongest, ringIdx: 2 };
+    release(board[2].slots[target.slotIdx]!, target, powers);
   }
 
   if (tick >= BOARD.maxTicksPerTurn && activeQueue.length > 0) {

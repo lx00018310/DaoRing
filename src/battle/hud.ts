@@ -479,6 +479,7 @@ export function openEndModal(ascended: boolean, onRestart: () => void): void {
         ${ascended ? '历经炼气、筑基、金丹、元婴、化神五重进阶，终破第 12 关天劫古魔，白日飞升！' : `止步于第 ${rule.stageNumber} 关（${rule.stageTitle}），兵解重修以图来世。`}<br/>
         本世总修为：<b style="color:#8ffce6">${formatQi(st.totalCultivation)}</b> ·
         最高单次周天产气：<b style="color:#ffe494">${formatQi(st.maxSingleQi)}</b>
+        ${st.isStagePreview ? '<br/>跳关预览 · 功德结算已停用' : ''}
       </p>
       <button type="button" class="primary-btn" id="btn-again">再修一世</button>
     </div>

@@ -5,6 +5,7 @@ import { formatQi } from '../src/battle/daoVisual';
 import {
   equipBattleRelic,
   getBattleState,
+  jumpToStageState,
   rollBreakthroughRelics,
   settleCurrentRunKarma,
   advanceStageAfterUpgrades,
@@ -93,6 +94,34 @@ describe('Phase 1 — 数值膨胀、连携账本与功德天赋灵宝接入', (
     expect(res.karmaGained).toBeGreaterThanOrEqual(100);
     expect(loadKarmaProfile().totalKarma).toBe(res.karmaGained);
     expect(loadKarmaProfile().victories).toBe(1);
+    saveKarmaProfile(createDefaultKarmaProfile());
+  });
+
+  it('跳关预览隔离本局进度，飞升或陨落均不写入功德，重修恢复常规结算', () => {
+    const profile = createDefaultKarmaProfile();
+    profile.totalKarma = 24;
+    saveKarmaProfile(profile);
+    startNewRunState(() => 0.4);
+    equipBattleRelic('relic_elixir');
+    startZhouTianPlayback(() => 0.99);
+    expect(getBattleState().runStats.turnsPlayed).toBe(1);
+
+    jumpToStageState(11);
+    expect(getBattleState()).toMatchObject({
+      stageIndex: 11, isStagePreview: true, runStats: { turnsPlayed: 0 }, relics: [], playback: null,
+    });
+    expect(settleCurrentRunKarma(true).karmaGained).toBe(0);
+    expect(loadKarmaProfile()).toEqual(profile);
+
+    jumpToStageState(0);
+    expect(getBattleState().isStagePreview).toBe(true);
+    expect(settleCurrentRunKarma(false).karmaGained).toBe(0);
+    expect(loadKarmaProfile()).toEqual(profile);
+
+    startNewRunState(() => 0.4);
+    expect(getBattleState().isStagePreview).toBe(false);
+    expect(settleCurrentRunKarma(false).karmaGained).toBeGreaterThan(0);
+    expect(loadKarmaProfile().totalRuns).toBe(1);
     saveKarmaProfile(createDefaultKarmaProfile());
   });
 });

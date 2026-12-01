@@ -219,6 +219,10 @@ export interface BoardConfig {
 /** 运转仿真日志条目 */
 export interface SimulationLogEntry {
   seq: number;
+  /** 八卦斗法共用逻辑拍，第一拍为 1 */
+  beat?: number;
+  /** 合击的两路原始气印威力，顺序为内、中 */
+  contributions?: [number, number];
   pulseId: string;
   ringIdx: number;
   slotIdx: number;
@@ -233,6 +237,7 @@ export interface SimulationLogEntry {
   toSlot?: number;
   spawnedPulseIds?: string[];
   spawnedSlots?: number[];
+  spawnedRings?: number[];
   spawnedPower?: Pick<EnergyPulse, 'baseQi' | 'multiplier'>;
   baseQiDelta?: number;
   multiplierDelta?: number;

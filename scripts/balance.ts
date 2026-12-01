@@ -20,9 +20,10 @@ function seeded(seed: number): () => number {
   };
 }
 
-function finishTurn(rng: () => number): PlaybackOutcome {
+function finishTurn(rng: () => number): { outcome: PlaybackOutcome; seconds: number } {
   let outcome: PlaybackOutcome | undefined;
-  for (let frame = 0; frame < 1000 && !outcome; frame++) {
+  let frame = 0;
+  for (; frame < 1000 && !outcome; frame++) {
     tickPlayback(0.15, {
       onEmptyConduit() {},
       onBeat() {},
@@ -31,7 +32,7 @@ function finishTurn(rng: () => number): PlaybackOutcome {
     }, rng);
   }
   if (!outcome) throw new Error('Playback did not complete');
-  return outcome;
+  return { outcome, seconds: frame * 0.15 };
 }
 
 function median(values: number[]): string {
@@ -46,6 +47,7 @@ function runBalance(runs: number, seedBase: number, census: boolean): void {
   const stages = Array.from({ length: TOTAL_STAGES }, () => ({
     reached: 0, cleared: 0, firstKills: 0, fallen: 0, roundLimit: 0,
     firstDamageRatios: [] as number[], clearRounds: [] as number[],
+    playbackSeconds: [] as number[],
   }));
   const censusRows: number[][] = [];
   for (let run = 0; run < runs; run++) {
@@ -65,7 +67,13 @@ function runBalance(runs: number, seedBase: number, census: boolean): void {
           firstPowers.push(playback.timeline.totalQi);
           stage.firstDamageRatios.push(playback.timeline.totalQi / foeCultivation);
         }
-        outcome = finishTurn(rng);
+        const turn = finishTurn(rng);
+        outcome = turn.outcome;
+        stage.playbackSeconds.push(turn.seconds);
+        if (census && run === 0 && rounds === 1) {
+          const attacks = playback.timeline.beats.filter(beat => beat.kind === 'release');
+          console.log(`sample seed=${seedBase} stage=${stages.indexOf(stage) + 1} releases=${attacks.length} first=${attacks[0]?.qi ?? 0} peak=${Math.max(0, ...attacks.map(a => a.qi ?? 0))} total=${playback.timeline.totalQi}`);
+        }
       }
       if (outcome === 'FALLEN' || outcome === 'CONTINUE') {
         if (outcome === 'FALLEN') stage.fallen++;
@@ -86,7 +94,7 @@ function runBalance(runs: number, seedBase: number, census: boolean): void {
   if (census) console.log('CENSUS ' + JSON.stringify(censusRows));
   console.log(`runs=${runs} seed=${seedBase} wins=${stages[TOTAL_STAGES - 1].cleared}`);
   stages.forEach((s, i) => {
-    console.log(`stage=${i + 1} reached=${s.reached} cleared=${s.cleared} firstKills=${s.firstKills} fallen=${s.fallen} roundLimit=${s.roundLimit} medFirstDamage/foeCult=${median(s.firstDamageRatios)} medClearRounds=${median(s.clearRounds)}`);
+    console.log(`stage=${i + 1} reached=${s.reached} cleared=${s.cleared} firstKills=${s.firstKills} fallen=${s.fallen} roundLimit=${s.roundLimit} medFirstDamage/foeCult=${median(s.firstDamageRatios)} medClearRounds=${median(s.clearRounds)} medPlaybackSeconds=${median(s.playbackSeconds)}`);
   });
 }
 

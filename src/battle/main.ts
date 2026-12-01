@@ -144,6 +144,7 @@ jumpSelect.addEventListener('change', () => {
   renderHand();
   // 跳关（仅 QA/调试下拉框）同样会重建全新棋盘，补放一次升起冨效
   triggerFormationRise();
+  setHint(`${rule.stageTitle} · 跳关预览，此局不计功德。`);
   if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关：前 ${rule.lockedRings} 环已凝聚为「${rule.coreName}」（不可更改）`);
 });
 $('btn-mute').addEventListener('click', (e) => {
