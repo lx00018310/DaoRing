@@ -12,9 +12,9 @@ import {
   resetComboCounter,
   updateComboCounter,
   openRewardModal,
-  openTalentModal,
+  
   resetDisplayedCultivation,
-  toggleLedgerDrawer,
+  
   playFoeCounterCutIn,
   renderHand,
   setHint,
@@ -110,9 +110,6 @@ jumpSelect.addEventListener('change', () => {
 $('btn-mute').addEventListener('click', (e) => {
   (e.currentTarget as HTMLButtonElement).textContent = sound.toggleMute() ? '🔇 静音' : '🔊 音效';
 });
-$('btn-talent').addEventListener('click', openTalentModal);
-$('btn-ledger').addEventListener('click', toggleLedgerDrawer);
-$('btn-close-ledger').addEventListener('click', toggleLedgerDrawer);
 $('btn-reset').addEventListener('click', startNewRun);
 
 startNewRun();

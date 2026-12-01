@@ -563,10 +563,7 @@ function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
       c.fillText(RUNES[(k + ring * 5) % RUNES.length], rx, ry);
     }
 
-    c.font = '700 12px "Noto Serif SC", serif';
-    c.fillStyle = `rgba(${rgb}, 0.88)`;
-    c.textAlign = 'left';
-    c.fillText(`第${ring + 1}环`, RING_CX + rad + 12, cy + 4);
+
     c.restore();
   }
   c.restore();
@@ -593,10 +590,7 @@ function drawPreviewPaths(c: CanvasRenderingContext2D): void {
       c.quadraticCurveTo(mx, my, FOE_POS.x, FOE_POS.y);
       c.stroke();
       c.setLineDash([]);
-      c.font = '700 13px "Noto Serif SC", serif';
-      c.fillStyle = '#ffbe94';
-      c.textAlign = 'center';
-      c.fillText(lk.label, mx, my - 8);
+
       continue;
     }
     const p1 = slotPos(lk.to.ring, lk.to.slot);
@@ -631,10 +625,7 @@ function drawPreviewPaths(c: CanvasRenderingContext2D): void {
     c.arc(bx, by, 4.2, 0, Math.PI * 2);
     c.fill();
 
-    c.font = '700 12px "Noto Serif SC", serif';
-    c.fillStyle = style.color;
-    c.textAlign = 'center';
-    c.fillText(lk.label, mx, my - 6);
+
   }
   c.restore();
 }

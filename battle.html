@@ -47,8 +47,6 @@
               <option value="10">11关 化神通天 (神念+2环)</option>
               <option value="11">12关 化神问仙 (神念+3环)</option>
             </select>
-            <button type="button" class="cam-btn" id="btn-talent">悟 天赋</button>
-            <button type="button" class="cam-btn" id="btn-ledger">📜 账本</button>
             <button type="button" class="cam-btn" id="btn-mute">🔊 音效</button>
             <button type="button" class="cam-btn" id="btn-reset">重修</button>
           </div>
@@ -69,7 +67,7 @@
         </div>
       </div>
 
-      <div id="hint" role="status">点击下方道韵布入星轨（空位默认可传导），点右侧「周天」破障过关！</div>
+      <div id="hint" role="status">点击下方道韵布入星轨，点右侧「周天」破障过关！</div>
       <div id="toast" aria-live="polite"></div>
 
       <div id="dock">
@@ -77,24 +75,14 @@
         <button type="button" id="btn-run" class="run-orb">周天</button>
       </div>
 
-                        <!-- 右侧连击计数器（仅运转期间显现） -->
+      <!-- 右侧连击计数器（仅运转期间显现） -->
       <div id="combo-hud" class="combo-hud" hidden aria-live="polite">
         <div class="combo-num" id="combo-num">1</div>
         <div class="combo-lab">连携</div>
         <div class="combo-finisher" id="combo-finisher" hidden>连携终结！</div>
       </div>
 
-      <!-- 连携账本抽屉（默认收起，点击展开） -->
-      <aside id="ledger-drawer" class="ledger-drawer" hidden>
-        <div class="ledger-head">
-          <span>周天连携账本</span>
-          <button type="button" class="cam-btn" id="btn-close-ledger">收起</button>
-        </div>
-        <div id="ledger-list" class="ledger-list"></div>
-        <div id="ledger-summary" class="ledger-summary"></div>
-      </aside>
-
-      <!-- 对手发招：21:9 漫画镜头拉近特写层 -->
+      <!-- 对手/主角发招：21:9 漫画镜头拉近特写层 -->
       <div id="cutin" hidden aria-hidden="true">
         <div class="cutin-band">
           <img id="cutin-img" src="" alt="" draggable="false" />
@@ -107,7 +95,7 @@
         </div>
       </div>
 
-      <!-- 过关择韵 / 成仙 / 陨落弹窗 -->
+      <!-- 过关道韵升阶 / 成仙 / 陨落弹窗 -->
       <div id="modal" hidden></div>
     </div>
     <script type="module" src="/src/battle/main.ts"></script>

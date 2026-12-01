@@ -747,3 +747,42 @@ html, body {
   font-weight: 700;
   letter-spacing: 0.1em;
 }
+
+/* ---------------- 过关 1功能+1攻击 道韵升阶卡片 ---------------- */
+.rew-grid.two-col {
+  grid-template-columns: repeat(2, 1fr);
+}
+.upgrade-card.chosen {
+  border-color: #ffe27a;
+  background: rgba(26, 48, 56, 0.94);
+  box-shadow: 0 0 22px rgba(255, 218, 114, 0.45);
+}
+.upg-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.upg-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(8, 18, 26, 0.85);
+  border: 1.5px solid rgba(136, 242, 226, 0.42);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.upg-tier {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #ffe494;
+}
+.upg-desc {
+  margin: 0;
+  font-size: 13px;
+  color: #d4f0ed;
+  line-height: 1.55;
+}

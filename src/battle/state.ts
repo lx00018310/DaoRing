@@ -48,6 +48,8 @@ export interface Playback {
   triggerCounts: Map<string, number>;
   releaseStreak: number;
   slotCombo: Map<string, { count: number; lastClock: number }>;
+  ringStartClock: number;
+  activeAnimRing: number;
 }
 
 export interface PathLink {
@@ -431,6 +433,8 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     triggerCounts: new Map(),
     releaseStreak: 0,
     slotCombo: new Map(),
+    ringStartClock: 0,
+    activeAnimRing: 0,
   };
   return playback;
 }
@@ -454,7 +458,18 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
   const rule = currentRule();
 
   if (!playback.done) {
-    const speed = 6.5;
+    // 每一环起势较慢（3.2 拍/秒），随本环进度动态加速至 12.5 拍/秒，形成越转越快的畅快节奏
+    const mainPulse = playback.timeline.pulses[0];
+    if (mainPulse) {
+      const curState = pulseStateAt(mainPulse, playback.clock);
+      if (curState && curState.at.ring !== playback.activeAnimRing) {
+        playback.activeAnimRing = curState.at.ring;
+        playback.ringStartClock = playback.clock;
+      }
+    }
+    const ringElapsed = Math.max(0, playback.clock - playback.ringStartClock);
+    const ringProgress = Math.min(1, (ringElapsed % SLOTS_PER_RING) / Math.max(1, SLOTS_PER_RING - 1));
+    const speed = 3.2 + 9.3 * (ringProgress * ringProgress);
     playback.clock += dt * speed;
     const tl = playback.timeline;
 
@@ -586,4 +601,103 @@ export function getSlotPaths(ref: SlotRef, previewCard: DaoRhyme | null): PathLi
     out.push({ from: ref, to: { ring, slot: nextSlot }, kind: 'step', label: '增幅顺传' });
   }
   return out;
+}
+
+export interface DaoUpgradeOption {
+  configId: string;
+  name: string;
+  category: DaoRhyme['category'];
+  fromLevel: number; // 0 表示尚未拥有，选后直接获 1 阶
+  toLevel: number;
+  description: string;
+  ownedLocation: 'board' | 'hand' | 'new';
+}
+
+const FUNCTIONAL_IDS = ['dao_gather', 'dao_chain', 'dao_jump', 'dao_crit', 'dao_resonance', 'dao_reverse'] as const;
+const OFFENSIVE_IDS = ['dao_sword', 'dao_burst'] as const;
+
+function findLowestOwned(configId: string): { loc: 'board' | 'hand'; level: number; ring?: number; slot?: number; handIdx?: number } | null {
+  const rule = currentRule();
+  let best: { loc: 'board' | 'hand'; level: number; ring?: number; slot?: number; handIdx?: number } | null = null;
+  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      const n = board[r].slots[s];
+      if (n && n.configId === configId && n.level < 5) {
+        if (!best || n.level < best.level) best = { loc: 'board', level: n.level, ring: r, slot: s };
+      }
+    }
+  }
+  hand.forEach((c, idx) => {
+    if (c.configId === configId && c.level < 5) {
+      if (!best || c.level < best.level) best = { loc: 'hand', level: c.level, handIdx: idx };
+    }
+  });
+  return best;
+}
+
+function buildUpgradeOption(configId: string): DaoUpgradeOption {
+  const found = findLowestOwned(configId);
+  const fromLevel = found ? found.level : 0;
+  const toLevel = Math.min(5, fromLevel + 1);
+  const preview = createDao(configId, toLevel, 'preview');
+  return {
+    configId,
+    name: preview.name,
+    category: preview.category,
+    fromLevel,
+    toLevel,
+    description: preview.description,
+    ownedLocation: found ? found.loc : 'new',
+  };
+}
+
+/** 过关奖励：生成 3 枚功能性道韵升阶选项 + 2 枚攻击性道韵升阶选项（每类各选 1 枚） */
+export function getStageUpgradeChoices(rng: () => number = Math.random): {
+  functional: DaoUpgradeOption[];
+  offensive: DaoUpgradeOption[];
+} {
+  const funcPool = [...FUNCTIONAL_IDS];
+  for (let i = funcPool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [funcPool[i], funcPool[j]] = [funcPool[j], funcPool[i]];
+  }
+  // 优先展示已拥有的功能道韵，方便直接原地升阶
+  funcPool.sort((a, b) => Number(!!findLowestOwned(b)) - Number(!!findLowestOwned(a)));
+  return {
+    functional: funcPool.slice(0, 3).map(buildUpgradeOption),
+    offensive: OFFENSIVE_IDS.map(buildUpgradeOption),
+  };
+}
+
+/** 应用单枚道韵升阶：若阵上/手牌已有则直接升 1 阶；否则新获 1 阶收入手牌 */
+export function applyDaoUpgrade(configId: string): DaoRhyme {
+  const found = findLowestOwned(configId);
+  if (found && found.loc === 'board' && found.ring !== undefined && found.slot !== undefined) {
+    const upgraded = createDao(configId, Math.min(5, found.level + 1), nextStageUid('upg'));
+    board[found.ring].slots[found.slot] = upgraded;
+    return upgraded;
+  }
+  if (found && found.loc === 'hand' && found.handIdx !== undefined) {
+    const upgraded = createDao(configId, Math.min(5, found.level + 1), nextStageUid('upg'));
+    hand[found.handIdx] = upgraded;
+    return upgraded;
+  }
+  const fresh = createDao(configId, 1, nextStageUid('new'));
+  hand.push(fresh);
+  return fresh;
+}
+
+/** 完成过关 1功能+1攻击 升级后推进至下一关并解锁新环 */
+export function advanceStageAfterUpgrades(funcId: string, offId: string): StageRule {
+  applyDaoUpgrade(funcId);
+  applyDaoUpgrade(offId);
+  stageIndex += 1;
+  const nr = currentRule();
+  board[nr.unlockedRings - 1].unlocked = true;
+  const heal = 45 + nr.realmIndex * 35;
+  maxQi = Math.max(maxQi, 100 + nr.realmIndex * 90);
+  qi = Math.min(maxQi, qi + heal);
+  pendingRelicChoices = [];
+  runStatus = 'PLAYING';
+  return nr;
 }
