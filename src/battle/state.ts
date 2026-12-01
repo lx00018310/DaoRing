@@ -34,15 +34,31 @@ export interface LedgerEntry {
   kind: 'add' | 'mult' | 'release';
 }
 
+export type PlaybackPhase = 'ORBIT' | 'CLIMAX' | 'SALVO' | 'HOLD';
+
+export interface BufferedAttack {
+  id: number;
+  configId: string;
+  name: string;
+  at: SlotRef;
+  qi: number;
+  kind: 'sword' | 'burst';
+  streak: number;
+}
+
 export interface Playback {
   timeline: Timeline;
   clock: number;
   beatIdx: number;
   shownQi: number;
+  bufferedQi: number;
   baseQi: number;
   mult: number;
+  phase: PlaybackPhase;
+  phaseTimer: number;
   done: boolean;
   holdTimer: number;
+  bufferedAttacks: BufferedAttack[];
   trails: Map<string, Pt[]>;
   triggeredNodes: Set<string>;
   triggerCounts: Map<string, number>;
@@ -50,6 +66,7 @@ export interface Playback {
   slotCombo: Map<string, { count: number; lastClock: number }>;
   ringStartClock: number;
   activeAnimRing: number;
+  currentSpeed: number;
 }
 
 export interface PathLink {
@@ -83,6 +100,8 @@ export interface BattleStateSnapshot {
   readonly pendingRelicChoices: readonly RelicConfig[];
   readonly ledger: readonly LedgerEntry[];
   readonly lastTurnSummary: Readonly<{ baseQi: number; mult: number; totalQi: number }> | null;
+  readonly lastClearOverkill: boolean;
+  readonly rewardRerollsLeft: number;
   readonly runStatus: RunStatus;
   readonly board: readonly RingTrack[];
   readonly hand: readonly DaoRhyme[];
@@ -106,6 +125,8 @@ let relics: string[] = [];
 let pendingRelicChoices: RelicConfig[] = [];
 let ledger: LedgerEntry[] = [];
 let lastTurnSummary: { baseQi: number; mult: number; totalQi: number } | null = null;
+let lastClearOverkill = false;
+let rewardRerollsLeft = 1;
 let karmaSettled: KarmaResult | null = null;
 
 let runStatus: RunStatus = 'PLAYING';
@@ -146,6 +167,8 @@ export function getBattleState(): BattleStateSnapshot {
     pendingRelicChoices,
     ledger,
     lastTurnSummary,
+    lastClearOverkill,
+    rewardRerollsLeft,
     runStatus,
     board,
     hand,
@@ -199,6 +222,8 @@ export function startNewRunState(rng: () => number = Math.random): void {
   pendingRelicChoices = [];
   ledger = [];
   lastTurnSummary = null;
+  lastClearOverkill = false;
+  rewardRerollsLeft = 1;
   karmaSettled = null;
   runStatus = 'PLAYING';
   board = createTwelveRingBoard(1);
@@ -424,10 +449,14 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     clock: 0,
     beatIdx: 0,
     shownQi: 0,
+    bufferedQi: 0,
     baseQi: BOARD.initialBaseQi,
     mult: BOARD.initialMultiplier,
+    phase: 'ORBIT',
+    phaseTimer: 0,
     done: false,
     holdTimer: 0,
+    bufferedAttacks: [],
     trails: new Map(),
     triggeredNodes: new Set(),
     triggerCounts: new Map(),
@@ -435,6 +464,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     slotCombo: new Map(),
     ringStartClock: 0,
     activeAnimRing: 0,
+    currentSpeed: 2.6,
   };
   return playback;
 }
@@ -448,6 +478,9 @@ export interface BeatContext {
 export interface PlaybackTickCallbacks {
   onEmptyConduit: (ring: number, slot: number) => void;
   onBeat: (beat: Beat, ctx: BeatContext) => void;
+  onAttackBuffered?: (attack: BufferedAttack, all: readonly BufferedAttack[]) => void;
+  onClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number) => void;
+  onSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
   onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
   onPlaybackComplete: (totalQi: number, outcome: 'ASCENDED' | 'REWARD' | 'COUNTER') => void;
@@ -456,10 +489,11 @@ export interface PlaybackTickCallbacks {
 export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
   if (!playback) return;
   const rule = currentRule();
+  const tl = playback.timeline;
 
-  if (!playback.done) {
-    // 每一环起势较慢（3.2 拍/秒），随本环进度动态加速至 12.5 拍/秒，形成越转越快的畅快节奏
-    const mainPulse = playback.timeline.pulses[0];
+  if (playback.phase === 'ORBIT') {
+    // 每一环起势从容（2.6 拍/秒），随本环进度平滑加速至 13.5 拍/秒，呈现先慢后快的流光环绕
+    const mainPulse = tl.pulses[0];
     if (mainPulse) {
       const curState = pulseStateAt(mainPulse, playback.clock);
       if (curState && curState.at.ring !== playback.activeAnimRing) {
@@ -469,9 +503,9 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
     }
     const ringElapsed = Math.max(0, playback.clock - playback.ringStartClock);
     const ringProgress = Math.min(1, (ringElapsed % SLOTS_PER_RING) / Math.max(1, SLOTS_PER_RING - 1));
-    const speed = 3.2 + 9.3 * (ringProgress * ringProgress);
+    const speed = 2.6 + 10.9 * Math.pow(ringProgress, 1.8);
+    playback.currentSpeed = speed;
     playback.clock += dt * speed;
-    const tl = playback.timeline;
 
     for (const track of tl.pulses) {
       for (const mv of track.moves) {
@@ -497,7 +531,20 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
 
       if (beat.kind === 'release') {
         playback.releaseStreak += 1;
-        if (beat.qi) playback.shownQi += beat.qi;
+        const qiVal = beat.qi ?? 0;
+        playback.bufferedQi += qiVal;
+        const isSword = configId === 'dao_sword' || (beat.releaseName ?? '').includes('剑');
+        const attack: BufferedAttack = {
+          id: playback.releaseStreak,
+          configId,
+          name: beat.releaseName ?? (isSword ? '万剑诀' : '灵爆术'),
+          at: beat.at,
+          qi: qiVal,
+          kind: isSword ? 'sword' : 'burst',
+          streak: playback.releaseStreak,
+        };
+        playback.bufferedAttacks.push(attack);
+        cb.onAttackBuffered?.(attack, playback.bufferedAttacks);
       }
       recordLedgerEntry(beat);
       cb.onBeat(beat, { configId, triggerCount: nextCount, releaseStreak: playback.releaseStreak });
@@ -513,10 +560,34 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
       playback.beatIdx += 1;
     }
 
-    if (playback.clock >= tl.maxT + 1.4) {
-      playback.done = true;
-      playback.holdTimer = 0.95;
+    if (playback.clock >= tl.maxT + 0.65) {
+      if (playback.bufferedAttacks.length > 0) {
+        playback.phase = 'CLIMAX';
+        const cnt = playback.bufferedAttacks.length;
+        playback.phaseTimer = cnt >= 4 ? 1.25 : cnt >= 2 ? 1.05 : 0.72;
+        cb.onClimaxStart?.(playback.bufferedAttacks, tl.totalQi);
+      } else {
+        playback.phase = 'HOLD';
+        playback.done = true;
+        playback.holdTimer = 0.65;
+        cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
+      }
+    }
+  } else if (playback.phase === 'CLIMAX') {
+    playback.phaseTimer -= dt;
+    if (playback.phaseTimer <= 0) {
+      playback.phase = 'SALVO';
+      playback.phaseTimer = 0.62;
+      playback.shownQi = tl.totalQi;
+      cb.onSalvoFire?.(playback.bufferedAttacks, tl.totalQi);
       cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
+    }
+  } else if (playback.phase === 'SALVO') {
+    playback.phaseTimer -= dt;
+    if (playback.phaseTimer <= 0) {
+      playback.phase = 'HOLD';
+      playback.done = true;
+      playback.holdTimer = 0.55;
     }
   } else {
     playback.holdTimer -= dt;
@@ -539,6 +610,8 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
 
       if (finalQi >= rule.threshold) {
         runStats.stagesCleared += 1;
+        lastClearOverkill = finalQi >= rule.threshold * 2;
+        rewardRerollsLeft = 1;
         if (stageIndex >= TOTAL_STAGES - 1) {
           runStatus = 'ASCENDED';
           cb.onPlaybackComplete(finalQi, 'ASCENDED');
@@ -548,6 +621,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
           cb.onPlaybackComplete(finalQi, 'REWARD');
         }
       } else {
+        lastClearOverkill = false;
         cb.onPlaybackComplete(finalQi, 'COUNTER');
       }
     }
@@ -582,10 +656,9 @@ export function getSlotPaths(ref: SlotRef, previewCard: DaoRhyme | null): PathLi
   }
 
   if (card.configId === 'dao_jump') {
+    out.push({ from: ref, to: { ring, slot: nextSlot }, kind: 'step', label: '未触发则原环顺传' });
     if (ring + 1 < rule.unlockedRings) {
-      out.push({ from: ref, to: { ring: ring + 1, slot }, kind: 'jump', label: '升维跃迁外环' });
-    } else {
-      out.push({ from: ref, to: { ring, slot: nextSlot }, kind: 'step', label: '顶环顺传' });
+      out.push({ from: ref, to: { ring: ring + 1, slot }, kind: 'jump', label: '概率升维跃迁（×倍率）' });
     }
   } else if (card.configId === 'dao_chain') {
     out.push({ from: ref, to: { ring, slot: nextSlot }, kind: 'split', label: '分光主束' });
@@ -715,4 +788,183 @@ export function advanceStageAfterUpgrades(funcId: string, offId: string): StageR
   pendingRelicChoices = [];
   runStatus = 'PLAYING';
   return nr;
+}
+
+// ============================================================
+// 过关奖励重设计：道途秘匣（三选一，每匣 5 枚道韵 + 宗门同道升阶 + 超额破障加赏）
+// 匹配每关 +9 槽位节奏，兼顾流派抉择与低操作负担
+// ============================================================
+export interface StageRewardPack {
+  id: string;
+  title: string;
+  tag: string;
+  desc: string;
+  signatureConfigId: string;
+  signatureName: string;
+  daos: DaoRhyme[];
+  bonusDao: DaoRhyme | null;
+  qiHeal: number;
+}
+
+const ARCHETYPE_PACKS: readonly {
+  id: string;
+  title: string;
+  tag: string;
+  desc: string;
+  signatureConfigId: string;
+  ids: readonly string[];
+  healBonus: number;
+}[] = [
+  {
+    id: 'pack_sword',
+    title: '青竹剑雨匣',
+    tag: '多段剑阵',
+    desc: '分光叠剑雨，瞬蓄多发万剑齐射；本匣同道万剑诀额外+1阶',
+    signatureConfigId: 'dao_sword',
+    ids: ['dao_sword', 'dao_sword', 'dao_chain', 'dao_crit', 'dao_gather'],
+    healBonus: 0,
+  },
+  {
+    id: 'pack_thunder',
+    title: '极境劫雷匣',
+    tag: '暴击核爆',
+    desc: '聚灵锋芒叠满倍率，灵爆术一击破障；本匣同道灵爆术额外+1阶',
+    signatureConfigId: 'dao_burst',
+    ids: ['dao_burst', 'dao_burst', 'dao_gather', 'dao_crit', 'dao_chain'],
+    healBonus: 10,
+  },
+  {
+    id: 'pack_gather',
+    title: '太虚聚灵匣',
+    tag: '厚积薄发',
+    desc: '双聚灵奠定海量基础气，配周天共鸣滚雪球；额外多回真气',
+    signatureConfigId: 'dao_gather',
+    ids: ['dao_gather', 'dao_gather', 'dao_crit', 'dao_resonance', 'dao_sword'],
+    healBonus: 28,
+  },
+  {
+    id: 'pack_ascend',
+    title: '九霄升维匣',
+    tag: '概率跃迁',
+    desc: '双升维博高额跃迁倍率，联动周天道韵爆发；本匣升维额外+1阶',
+    signatureConfigId: 'dao_jump',
+    ids: ['dao_jump', 'dao_jump', 'dao_resonance', 'dao_chain', 'dao_burst'],
+    healBonus: 15,
+  },
+  {
+    id: 'pack_reverse',
+    title: '颠倒永动匣',
+    tag: '逆流循环',
+    desc: '逆流倒灌配合分光多束，反复冲刷阵眼叠满连携蓄势',
+    signatureConfigId: 'dao_reverse',
+    ids: ['dao_reverse', 'dao_chain', 'dao_crit', 'dao_gather', 'dao_sword'],
+    healBonus: 15,
+  },
+];
+
+export function getStageRewardPacks(rng: () => number = Math.random): StageRewardPack[] {
+  const nextRule = getStageRule(Math.min(TOTAL_STAGES - 1, stageIndex + 1));
+  const baseLv = Math.min(5, 1 + Math.floor(nextRule.realmIndex * 0.75));
+  const sigLv = Math.min(5, baseLv + 1);
+  const healBase = 48 + nextRule.realmIndex * 36;
+
+  const pool = [...ARCHETYPE_PACKS];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+
+  return pool.slice(0, 3).map((tpl) => {
+    const sigPreview = createDao(tpl.signatureConfigId, sigLv, 'preview_sig');
+    let upgradedFirstSig = false;
+    const daos = tpl.ids.map((id) => {
+      let lv = baseLv;
+      if (id === tpl.signatureConfigId && !upgradedFirstSig) {
+        lv = sigLv;
+        upgradedFirstSig = true;
+      } else if (rng() < 0.25) {
+        lv = Math.min(5, baseLv + 1);
+      }
+      return createDao(id, lv, nextStageUid('pack'));
+    });
+
+    const bonusId = tpl.ids[Math.floor(rng() * tpl.ids.length)];
+    const bonusDao = lastClearOverkill ? createDao(bonusId, sigLv, nextStageUid('overkill')) : null;
+
+    return {
+      id: tpl.id,
+      title: tpl.title,
+      tag: tpl.tag,
+      desc: tpl.desc,
+      signatureConfigId: tpl.signatureConfigId,
+      signatureName: sigPreview.name,
+      daos,
+      bonusDao,
+      qiHeal: healBase + tpl.healBonus,
+    };
+  });
+}
+
+export function consumeRewardReroll(): boolean {
+  if (rewardRerollsLeft <= 0) return false;
+  rewardRerollsLeft -= 1;
+  return true;
+}
+
+/** 领取道途秘匣：入手 5 枚道韵（超额破障 +1 枚共 6 枚）+ 原地升阶 1 枚同道阵眼 + 解锁新环 */
+export function advanceStageWithPack(pack: StageRewardPack): { nextRule: StageRule; addedCount: number; upgradedName: string | null } {
+  let upgradedName: string | null = null;
+  const found = findLowestOwned(pack.signatureConfigId);
+  if (found) {
+    const toLv = Math.min(5, found.level + 1);
+    const upg = createDao(pack.signatureConfigId, toLv, nextStageUid('sig_upg'));
+    if (found.loc === 'board' && found.ring !== undefined && found.slot !== undefined) {
+      board[found.ring].slots[found.slot] = upg;
+    } else if (found.loc === 'hand' && found.handIdx !== undefined) {
+      hand[found.handIdx] = upg;
+    }
+    upgradedName = upg.name;
+  }
+
+  const allNew = pack.bonusDao ? [...pack.daos, pack.bonusDao] : [...pack.daos];
+  hand.push(...allNew);
+
+  stageIndex += 1;
+  const nr = currentRule();
+  board[nr.unlockedRings - 1].unlocked = true;
+  const bonuses = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
+  maxQi = Math.max(maxQi, 100 + nr.realmIndex * 90 + bonuses.initialQi);
+  qi = Math.min(maxQi, qi + pack.qiHeal);
+  pendingRelicChoices = [];
+  lastClearOverkill = false;
+  rewardRerollsLeft = 1;
+  runStatus = 'PLAYING';
+  return { nextRule: nr, addedCount: allNew.length, upgradedName };
+}
+
+/** 一键速布：将手牌按「增幅 → 传导 → 释放」顺序自动填入当前活跃环空槽，减少重复点选 */
+export function quickFillActiveRing(): number {
+  if (playback || runStatus !== 'PLAYING' || hand.length === 0) return 0;
+  const rule = currentRule();
+  const order: Record<DaoRhyme['category'], number> = { AMPLIFY: 0, CONDUCT: 1, RELEASE: 2 };
+  const sorted = [...hand].sort((a, b) => order[a.category] - order[b.category] || b.level - a.level);
+
+  const emptySlots: SlotRef[] = [];
+  // 优先填最新解锁的外环，再补内层活跃环
+  for (let r = rule.unlockedRings - 1; r >= rule.lockedRings; r--) {
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      if (!board[r].slots[s]) emptySlots.push({ ring: r, slot: s });
+    }
+  }
+
+  const count = Math.min(sorted.length, emptySlots.length);
+  for (let i = 0; i < count; i++) {
+    const card = sorted[i];
+    const slot = emptySlots[i];
+    board[slot.ring].slots[slot.slot] = card;
+    const hIdx = hand.findIndex((c) => c.uid === card.uid);
+    if (hIdx >= 0) hand.splice(hIdx, 1);
+  }
+  selectedCardUid = null;
+  return count;
 }

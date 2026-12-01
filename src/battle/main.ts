@@ -7,8 +7,10 @@ import { ROMAN } from './daoVisual';
 import {
   animateTotalCultivation,
   finishComboCounter,
+  hideMangaClimax,
   openEndModal,
   playHeroCutIn,
+  playMangaClimax,
   resetComboCounter,
   updateComboCounter,
   openRewardModal,
@@ -24,12 +26,12 @@ import {
 } from './hud';
 import { bindCanvasInput, setZoom } from './input';
 import {
-  STAGE_H, STAGE_W, clearVisualEffects, getEffectiveDt, handleBeatVisual,
+  STAGE_H, STAGE_W, clearVisualEffects, fireBufferedSalvo, getEffectiveDt, handleBeatVisual,
   initRenderer, render, sparkEmptyConduit, triggerFormationRise, updateVisuals,
 } from './render';
 import { sfx } from './sfx';
 import {
-  applyTripleFusion, getBattleState, jumpToStageState, startNewRunState,
+  applyTripleFusion, getBattleState, jumpToStageState, quickFillActiveRing, startNewRunState,
   startZhouTianPlayback, stepCamera, tickPlayback,
 } from './state';
 
@@ -56,6 +58,7 @@ function startNewRun(): void {
   clearVisualEffects();
   resetDisplayedCultivation();
   resetComboCounter();
+  hideMangaClimax();
   $('modal').hidden = true;
   jumpSelect.value = '0';
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
@@ -73,8 +76,9 @@ function onRunClick(): void {
   setZoom(false, updateZoomButtonLabel);
   clearVisualEffects();
   resetComboCounter();
+  hideMangaClimax();
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
-  setHint('周天极速运转中：未触发道韵暗态，命中瞬间高亮点爆！');
+  setHint('周天流光运转中：主动技先蓄势暂存，收官瞬间漫画分镜全军齐射！');
   sfx.chime(2);
 }
 
@@ -87,6 +91,18 @@ bindCanvasInput(canvas, {
 
 $('btn-run').addEventListener('click', onRunClick);
 $('btn-zoom').addEventListener('click', () => setZoom(!getBattleState().camera.isZoomedIn, updateZoomButtonLabel));
+$('btn-autofill').addEventListener('click', () => {
+  const placed = quickFillActiveRing();
+  if (placed <= 0) {
+    toast('当前没有可一键填入的空槽或手牌');
+    return;
+  }
+  sfx.chime(3);
+  renderHand();
+  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+  toast(`已一键布入 ${placed} 枚道韵至活跃环！`);
+  setHint('可点击阵上任意道韵收回微调，满意后点「周天」运转破障！');
+});
 $('btn-fuse').addEventListener('click', () => {
   const upgraded = applyTripleFusion();
   if (!upgraded) return;
@@ -100,6 +116,7 @@ jumpSelect.addEventListener('change', () => {
   clearVisualEffects();
   resetDisplayedCultivation();
   resetComboCounter();
+  hideMangaClimax();
   $('modal').hidden = true;
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
@@ -124,7 +141,20 @@ function loop(now: number): void {
     onEmptyConduit: sparkEmptyConduit,
     onBeat: (beat, bctx) => {
       handleBeatVisual(beat, bctx, playHeroCutIn);
-      if (beat.kind === 'release') { lastReleaseStreak = bctx.releaseStreak; updateComboCounter(bctx.releaseStreak); }
+    },
+    onAttackBuffered: (_att, all) => {
+      lastReleaseStreak = all.length;
+      const sumQi = all.reduce((acc, a) => acc + a.qi, 0);
+      updateComboCounter(all.length, sumQi);
+    },
+    onClimaxStart: (attacks, totalQi) => {
+      sfx.win();
+      playMangaClimax(attacks, totalQi);
+      setHint(`蓄势已满！${attacks.length} 招同屏汇聚，准备万法齐发！`);
+    },
+    onSalvoFire: (attacks, totalQi) => {
+      hideMangaClimax();
+      fireBufferedSalvo(attacks, totalQi);
     },
     onHudUpdate: updateHud,
     onCultivationChanged: animateTotalCultivation,

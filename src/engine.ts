@@ -237,8 +237,12 @@ export function simulateBoardTick(
         // ---- 传导类 ----
         case 'FORCE_JUMP': {
           pulse.baseQi += params.baseQiBonus ?? 0;
-          if (pulse.ringIdx + 1 < unlockedRings) {
+          const jumpChance = params.jumpChance ?? 1;
+          const jumpMult = params.jumpMultFactor ?? 1;
+          const canJump = pulse.ringIdx + 1 < unlockedRings;
+          if (canJump && rng() < jumpChance) {
             const nextRing = board[pulse.ringIdx + 1];
+            pulse.multiplier *= jumpMult;
 
             // 太虚神行灵宝：升维跃迁时克隆衍生能量束（顺位偏移下一格）
             if (relicMods.jumpCloneChance && rng() < relicMods.jumpCloneChance && totalSpawned < BOARD.maxPulses) {
@@ -264,15 +268,22 @@ export function simulateBoardTick(
             pulse.jumpCount += 1;
             forcedCrossRing = true;
             skipTtlDecay = true;
-            log(pulse, 'FORCE_JUMP', `${node.name} · 升环→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · baseQi=${pulse.baseQi}（免TTL）`, {
-              fromRing: fromR,
-              fromSlot: fromS,
-              toRing: pulse.ringIdx,
-              toSlot: pulse.slotIdx,
-              baseQiDelta: params.baseQiBonus ?? 0,
-            });
+            log(
+              pulse,
+              'FORCE_JUMP',
+              `${node.name} · 概率跃迁成功→Ring${pulse.ringIdx} Slot${pulse.slotIdx} · 倍率×${jumpMult.toFixed(2)}→${pulse.multiplier.toFixed(2)} · baseQi=${pulse.baseQi}（免TTL）`,
+              {
+                fromRing: fromR,
+                fromSlot: fromS,
+                toRing: pulse.ringIdx,
+                toSlot: pulse.slotIdx,
+                baseQiDelta: params.baseQiBonus ?? 0,
+                jumpMultFactor: jumpMult,
+              },
+            );
           } else {
-            log(pulse, 'FORCE_JUMP', `${node.name} · 已在最外环 · baseQi=${pulse.baseQi}`, {
+            const reason = canJump ? '未触发跃迁·原环顺传' : '已在最外环·原环顺传';
+            log(pulse, 'FORCE_JUMP', `${node.name} · ${reason} · baseQi=${pulse.baseQi}`, {
               baseQiDelta: params.baseQiBonus ?? 0,
             });
           }

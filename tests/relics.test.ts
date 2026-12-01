@@ -46,7 +46,7 @@ describe('先天灵宝与心法被动测试 (Relics & Cultivation Passives)', ()
     board[0].slots[0] = createDao('dao_jump', 1, 'j1');
     board[1].slots[0] = createDao('dao_burst', 1, 'b1');
 
-    const res = simulateBoardTick(board, Math.random, { relics: ['relic_void_walk'] });
+    const res = simulateBoardTick(board, () => 0.1, { relics: ['relic_void_walk'] });
     // 应该触发太虚神行克隆
     expect(res.totalSpawned).toBeGreaterThanOrEqual(2);
     const cloneLog = res.logs.find((l) => l.action === 'RELIC_CLONE');

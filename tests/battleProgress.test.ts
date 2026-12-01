@@ -8,6 +8,10 @@ import {
   rollBreakthroughRelics,
   settleCurrentRunKarma,
   advanceStageAfterUpgrades,
+  advanceStageWithPack,
+  consumeRewardReroll,
+  getStageRewardPacks,
+  quickFillActiveRing,
   startNewRunState,
   startZhouTianPlayback,
   tickPlayback,
@@ -107,5 +111,65 @@ describe('过关道韵升阶并发放新道韵', () => {
     expect(gathers.every((c) => c.level === 2)).toBe(true);
     expect(swords.length).toBeGreaterThanOrEqual(2);
     expect(swords.every((c) => c.level === 2)).toBe(true);
+  });
+});
+
+describe('主动技能蓄势暂存、漫画高潮齐射与道途秘匣奖励', () => {
+  it('主动技能在周天运转期间暂存，运转结束后进入漫画高潮并一次性多发齐射', () => {
+    startNewRunState(() => 0.2);
+    const st = getBattleState();
+    st.board[0].slots[0] = createDao('dao_gather', 1, 'g_salvo');
+    st.board[0].slots[2] = createDao('dao_sword', 1, 's_salvo');
+    st.board[0].slots[5] = createDao('dao_burst', 1, 'b_salvo');
+
+    const pb = startZhouTianPlayback(() => 0.99)!;
+    const expectedTotal = pb.timeline.totalQi;
+    expect(expectedTotal).toBeGreaterThan(0);
+
+    let bufferedCalls = 0;
+    let climaxAttacks = 0;
+    let salvoAttacks = 0;
+    let salvoTotal = 0;
+    let finished = false;
+
+    for (let i = 0; i < 80 && !finished; i++) {
+      tickPlayback(0.2, {
+        onEmptyConduit: () => {},
+        onBeat: () => {},
+        onAttackBuffered: () => { bufferedCalls += 1; },
+        onClimaxStart: (attacks) => { climaxAttacks = attacks.length; },
+        onSalvoFire: (attacks, totalQi) => {
+          salvoAttacks = attacks.length;
+          salvoTotal = totalQi;
+        },
+        onHudUpdate: () => {},
+        onPlaybackComplete: () => { finished = true; },
+      });
+    }
+
+    expect(finished).toBe(true);
+    expect(bufferedCalls).toBe(2);
+    expect(climaxAttacks).toBe(2);
+    expect(salvoAttacks).toBe(2);
+    expect(salvoTotal).toBe(expectedTotal);
+  });
+
+  it('道途秘匣三选一每次入囊 5 枚道韵 + 同道升阶，支持重掷与一键速布新环', () => {
+    startNewRunState(() => 0.3);
+    const beforeHand = getBattleState().hand.length;
+    const packs = getStageRewardPacks(() => 0.2);
+    expect(packs.length).toBe(3);
+    expect(packs[0].daos.length).toBe(5);
+
+    expect(consumeRewardReroll()).toBe(true);
+    expect(consumeRewardReroll()).toBe(false);
+
+    const res = advanceStageWithPack(packs[0]);
+    expect(res.addedCount).toBe(5);
+    expect(getBattleState().stageIndex).toBe(1);
+    expect(getBattleState().hand.length).toBe(beforeHand + 5);
+
+    const placed = quickFillActiveRing();
+    expect(placed).toBeGreaterThanOrEqual(9);
   });
 });

@@ -148,6 +148,8 @@ export interface DaoLevelParams {
   guaranteedSplits?: number;
   extraSplitChance?: number;
   baseQiBonus?: number;
+  jumpChance?: number;
+  jumpMultFactor?: number;
   reverseChance?: number;
   ttlRestore?: number;
   maxTriggers?: number;
@@ -221,6 +223,7 @@ export interface SimulationLogEntry {
   ttlDelta?: number;
   critFactor?: number;
   isCrit?: boolean;
+  jumpMultFactor?: number;
 }
 
 /** 回合执行前的快照上下文（防跨阶段污染、保持前态一致） */

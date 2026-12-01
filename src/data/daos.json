@@ -55,37 +55,47 @@
     "levels": [
       {
         "level": 1,
-        "description": "立即向外环跃迁1层，基础气值+15，本次移动不耗TTL",
+        "description": "35%概率跃迁至外环且倍率×1.35（免耗TTL），未触发则原环顺传并基础气+15",
         "params": {
-          "baseQiBonus": 15
+          "baseQiBonus": 15,
+          "jumpChance": 0.35,
+          "jumpMultFactor": 1.35
         }
       },
       {
         "level": 2,
-        "description": "立即向外环跃迁1层，基础气值+30，本次移动不耗TTL",
+        "description": "45%概率跃迁至外环且倍率×1.50（免耗TTL），未触发则原环顺传并基础气+30",
         "params": {
-          "baseQiBonus": 30
+          "baseQiBonus": 30,
+          "jumpChance": 0.45,
+          "jumpMultFactor": 1.5
         }
       },
       {
         "level": 3,
-        "description": "立即向外环跃迁1层，基础气值+45，本次移动不耗TTL",
+        "description": "55%概率跃迁至外环且倍率×1.70（免耗TTL），未触发则原环顺传并基础气+45",
         "params": {
-          "baseQiBonus": 45
+          "baseQiBonus": 45,
+          "jumpChance": 0.55,
+          "jumpMultFactor": 1.7
         }
       },
       {
         "level": 4,
-        "description": "立即向外环跃迁1层，基础气值+60，本次移动不耗TTL",
+        "description": "65%概率跃迁至外环且倍率×1.90（免耗TTL），未触发则原环顺传并基础气+60",
         "params": {
-          "baseQiBonus": 60
+          "baseQiBonus": 60,
+          "jumpChance": 0.65,
+          "jumpMultFactor": 1.9
         }
       },
       {
         "level": 5,
-        "description": "立即向外环跃迁1层，基础气值+75，本次移动不耗TTL",
+        "description": "75%概率跃迁至外环且倍率×2.20（免耗TTL），未触发则原环顺传并基础气+75",
         "params": {
-          "baseQiBonus": 75
+          "baseQiBonus": 75,
+          "jumpChance": 0.75,
+          "jumpMultFactor": 2.2
         }
       }
     ]

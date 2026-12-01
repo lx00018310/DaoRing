@@ -6,7 +6,7 @@ import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVis
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
-import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, type Pt } from './state';
+import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, type BufferedAttack, type Pt } from './state';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 
@@ -164,19 +164,22 @@ export function slotAngle(slot: number): number {
   return Math.PI + (slot * Math.PI * 2) / SLOTS_PER_RING;
 }
 
-export function slotPos(ring: number, slot: number): Pt {
+export function ringPointAtAngle(ring: number, angle: number): Pt {
   const rule = currentRule();
   if (ring < rule.lockedRings) {
     return { x: RING_CX, y: RING_CY - 8 };
   }
   const localIdx = ring - rule.lockedRings;
   const r = visibleRingRadius(localIdx);
-  const a = slotAngle(slot);
   const hoverLift = Math.sin(time * 1.4 + localIdx * 0.7) * 3.2 - localIdx * 5;
   return {
-    x: RING_CX + Math.cos(a) * r,
-    y: RING_CY + Math.sin(a) * r * RING_RATIO + hoverLift,
+    x: RING_CX + Math.cos(angle) * r,
+    y: RING_CY + Math.sin(angle) * r * RING_RATIO + hoverLift,
   };
+}
+
+export function slotPos(ring: number, slot: number): Pt {
+  return ringPointAtAngle(ring, slotAngle(slot));
 }
 
 /** 与星轨阵中法器意象 1:1 完全一致的底部道韵 SVG 图标 */
@@ -289,76 +292,33 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     const num = extractNumericOnly(beat.text) ?? '×2';
     callouts.push({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
   } else if (beat.kind === 'release') {
+    // 主动攻击技能触发时先「蓄势暂存」在阵中，待周天运转收官时一次性多发齐射
     const isSword = (beat.releaseName ?? '').includes('剑');
     const streak = bctx?.releaseStreak ?? 1;
     const rt = resolveReleaseTier(streak);
-    heroCastGlow = 1.0;
+    heroCastGlow = Math.max(heroCastGlow, 0.55);
     heroCastTier = rt.tier;
 
+    sfx.chime(isSword ? 3 : 4);
+    beams.push({ x: p.x, y: p.y, life: 0.48, max: 0.48, rgb: isSword ? '118,255,232' : '255,154,84' });
+    ripples.push({ x: p.x, y: p.y, r: 10, maxR: 92, life: 0.42, max: 0.42, rgb: isSword ? '118,255,232' : '255,154,84' });
+
     const qiText = beat.qi ? `+${formatQi(beat.qi)}` : extractNumericOnly(beat.text) ?? '';
-    const titleSize = Math.round(34 + (rt.tier - 1) * 6);
-    callouts.push({ x: p.x, y: p.y - 54, vy: 64, text: isSword ? '万剑!' : '灵爆!', color: rt.tier >= 2 ? '#ffe694' : isSword ? '#84ffe8' : '#ff9a68', size: titleSize, style: isSword ? 'sword' : 'burst', life: 1.05, max: 1.05 });
-    if (qiText) callouts.push({ x: p.x, y: p.y - 24, vy: 50, text: qiText, color: '#ffe89a', size: Math.round(30 + (rt.tier - 1) * 4), style: 'num', life: 1.05, max: 1.05 });
-
-    if (rt.triggerCutIn) {
-      screenFlash = 0.78;
-      slowmoFactor = rt.slowmoFactor;
-      slowmoTimer = 0.45;
-      sfx.win();
-      onHeroCutIn?.(bctx?.configId ?? (isSword ? 'dao_sword' : 'dao_burst'));
-    } else if (rt.tier === 2) {
-      sfx.chime(5);
+    callouts.push({
+      x: p.x,
+      y: p.y - 52,
+      vy: 56,
+      text: isSword ? `蓄剑 #${streak}` : `蓄雷 #${streak}`,
+      color: isSword ? '#84ffe8' : '#ffb074',
+      size: 28,
+      style: isSword ? 'sword' : 'burst',
+      life: 0.92,
+      max: 0.92,
+    });
+    if (qiText) {
+      callouts.push({ x: p.x, y: p.y - 24, vy: 44, text: qiText, color: '#ffe89a', size: 24, style: 'num', life: 0.92, max: 0.92 });
     }
-
-    if (isSword) {
-      sfx.sword();
-      for (let i = 0; i < rt.volleyCount; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const arcSpread = (145 + (i % 6) * 34) * side;
-        volleys.push({
-          x0: p.x + (Math.random() - 0.5) * 36,
-          y0: p.y - 22,
-          cx1: p.x + arcSpread * 0.75,
-          cy1: p.y - 140 - Math.random() * 90,
-          cx2: FOE_POS.x + arcSpread * 0.85,
-          cy2: FOE_POS.y - 80 + (Math.random() - 0.5) * 90,
-          x1: FOE_POS.x + (Math.random() - 0.5) * 44,
-          y1: FOE_POS.y + (Math.random() - 0.5) * 44,
-          t: -i * 0.025,
-          dur: 0.36,
-          kind: 'sword',
-          rgb: rt.tier >= 2 ? rt.colorRgb : i % 3 === 0 ? '255,226,132' : rt.colorRgb,
-          trail: [],
-        });
-      }
-    } else {
-      sfx.thunder();
-      const burstCount = rt.tier === 3 ? 3 : rt.tier === 2 ? 2 : 1;
-      for (let i = 0; i < burstCount; i++) {
-        volleys.push({
-          x0: p.x + (i - 1) * 18,
-          y0: p.y - 22,
-          cx1: (p.x + FOE_POS.x) * 0.5 - 80 + i * 50,
-          cy1: p.y - 210,
-          cx2: FOE_POS.x + 60 - i * 40,
-          cy2: FOE_POS.y - 140,
-          x1: FOE_POS.x,
-          y1: FOE_POS.y,
-          t: -i * 0.05,
-          dur: 0.32,
-          kind: 'burst',
-          rgb: rt.tier >= 2 ? rt.colorRgb : '255,154,84',
-          trail: [],
-        });
-        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 70, 20, FOE_POS.x, FOE_POS.y + 30, rt.colorRgb));
-      }
-    }
-
-    if (beat.qi) {
-      foeHit = 1.0;
-      const baseShake = beat.qi >= 200 ? 10 : 6;
-      shake = Math.max(shake, baseShake * rt.shakeMultiplier);
-    }
+    void onHeroCutIn;
   } else {
     sfx.chime(1);
     const scale = resolveNonReleaseScale(bctx?.triggerCount ?? 1);
@@ -377,6 +337,90 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
       });
     }
   }
+}
+
+
+/** 漫画高潮结束后，将本回合暂存的所有主动技能一次性多发齐射向魔修 */
+export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: number): void {
+  if (attacks.length === 0) return;
+  const rt = resolveReleaseTier(attacks.length);
+  heroCastGlow = 1.0;
+  heroCastTier = rt.tier;
+  screenFlash = Math.min(0.85, 0.42 + attacks.length * 0.12);
+  foeHit = 1.0;
+  shake = Math.min(28, 10 + attacks.length * 4.5);
+
+  let hasSword = false;
+  let hasBurst = false;
+  const maxTotalSwords = 36;
+  const swordsPerAttack = Math.max(4, Math.min(10, Math.floor(maxTotalSwords / Math.max(1, attacks.filter((a) => a.kind === 'sword').length))));
+
+  attacks.forEach((att, idx) => {
+    const p = slotPos(att.at.ring, att.at.slot);
+    const delayBase = idx * 0.045;
+    ripples.push({
+      x: p.x,
+      y: p.y,
+      r: 14,
+      maxR: 120,
+      life: 0.45,
+      max: 0.45,
+      rgb: att.kind === 'sword' ? '118,255,232' : '255,146,84',
+    });
+
+    if (att.kind === 'sword') {
+      hasSword = true;
+      for (let i = 0; i < swordsPerAttack; i++) {
+        const side = (i + idx) % 2 === 0 ? -1 : 1;
+        const arcSpread = (130 + ((i + idx * 2) % 6) * 38) * side;
+        volleys.push({
+          x0: p.x + (Math.random() - 0.5) * 40,
+          y0: p.y - 24,
+          cx1: p.x + arcSpread * 0.78,
+          cy1: p.y - 140 - Math.random() * 110,
+          cx2: FOE_POS.x + arcSpread * 0.85,
+          cy2: FOE_POS.y - 80 + (Math.random() - 0.5) * 100,
+          x1: FOE_POS.x + (Math.random() - 0.5) * 52,
+          y1: FOE_POS.y + (Math.random() - 0.5) * 52,
+          t: -(delayBase + i * 0.02),
+          dur: 0.34,
+          kind: 'sword',
+          rgb: attacks.length >= 3 && i % 2 === 0 ? '255,226,132' : '116,255,232',
+          trail: [],
+        });
+      }
+    } else {
+      hasBurst = true;
+      const count = attacks.length >= 3 ? 3 : 2;
+      for (let i = 0; i < count; i++) {
+        volleys.push({
+          x0: p.x + (i - 1) * 20,
+          y0: p.y - 26,
+          cx1: (p.x + FOE_POS.x) * 0.5 - 90 + i * 60 + (idx % 3 - 1) * 30,
+          cy1: p.y - 210 - Math.random() * 50,
+          cx2: FOE_POS.x + 65 - i * 45,
+          cy2: FOE_POS.y - 130,
+          x1: FOE_POS.x + (Math.random() - 0.5) * 40,
+          y1: FOE_POS.y + (Math.random() - 0.5) * 40,
+          t: -(delayBase + i * 0.035),
+          dur: 0.30,
+          kind: 'burst',
+          rgb: i % 2 === 0 ? '255,154,84' : '255,224,118',
+          trail: [],
+        });
+        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 90, 16, FOE_POS.x + (Math.random() - 0.5) * 30, FOE_POS.y + 32, '255,214,108'));
+      }
+    }
+  });
+
+  if (hasSword) sfx.sword();
+  if (hasBurst) sfx.thunder();
+  if (attacks.length >= 2) sfx.win();
+
+  ripples.push({ x: FOE_POS.x, y: FOE_POS.y, r: 18, maxR: 210, life: 0.52, max: 0.52, rgb: '255,226,126' });
+  const label = attacks.length >= 2 ? `万法齐发 ×${attacks.length}` : attacks[0].kind === 'sword' ? '万剑归宗!' : '极境灵爆!';
+  callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 86, vy: 58, text: label, color: '#ffe694', size: 42, style: 'burst', life: 1.25, max: 1.25 });
+  callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 36, vy: 46, text: `+${formatQi(totalQi)}`, color: '#ffffff', size: 36, style: 'num', life: 1.25, max: 1.25 });
 }
 
 export function updateVisuals(dt: number): void {
@@ -858,40 +902,129 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
   c.restore();
 }
 
+function drawBufferedSeals(c: CanvasRenderingContext2D): void {
+  const pb = getBattleState().playback;
+  if (!pb || pb.phase === 'SALVO' || pb.phase === 'HOLD' || pb.bufferedAttacks.length === 0) return;
+
+  const list = pb.bufferedAttacks;
+  const maxShow = Math.min(list.length, 8);
+  const baseX = RING_CX;
+  const baseY = RING_CY - 178;
+
+  c.save();
+  for (let i = 0; i < maxShow; i++) {
+    const att = list[i];
+    const offset = (i - (maxShow - 1) / 2) * 34;
+    const x = baseX + offset;
+    const y = baseY + Math.sin(time * 4.5 + i * 0.9) * 5;
+    const isSword = att.kind === 'sword';
+    const rgb = isSword ? '118,255,232' : '255,156,88';
+
+    const g = c.createRadialGradient(x, y, 2, x, y, 20);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.45, `rgba(${rgb}, 0.85)`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(x, y, 20, 0, Math.PI * 2);
+    c.fill();
+
+    c.strokeStyle = `rgba(${rgb}, 0.95)`;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(x, y, 12, 0, Math.PI * 2);
+    c.stroke();
+
+    c.font = '700 13px "Ma Shan Zheng", "Noto Serif SC", serif';
+    c.fillStyle = '#07141a';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(isSword ? '剑' : '雷', x, y + 0.5);
+  }
+  if (list.length > 0) {
+    c.font = '700 13px "Noto Serif SC", serif';
+    c.fillStyle = '#ffe8a3';
+    c.textAlign = 'center';
+    c.textBaseline = 'alphabetic';
+    c.shadowColor = 'rgba(0,0,0,0.9)';
+    c.shadowBlur = 8;
+    c.fillText(`蓄势待发 · ${list.length} 招（+${formatQi(pb.bufferedQi)}）`, baseX, baseY - 22);
+  }
+  c.restore();
+}
+
+/** 沿着圆环轨道顺滑奔涌的流光带（先慢后快，速度越快光带越长越炽烈，无跳动） */
 function drawActivePulses(c: CanvasRenderingContext2D): void {
   const pb = getBattleState().playback;
-  if (!pb || pb.done) return;
+  if (!pb || pb.phase !== 'ORBIT') {
+    drawBufferedSeals(c);
+    return;
+  }
+  const rule = currentRule();
   const tNow = pb.clock;
   const tl = pb.timeline;
+  const speedNorm = Math.min(1, Math.max(0, (pb.currentSpeed - 2.6) / 10.9));
+  const stepAngle = (Math.PI * 2) / SLOTS_PER_RING;
 
   c.save();
   for (const track of tl.pulses) {
     if (tNow < track.birth) continue;
     if (track.end && tNow > track.end.t + 0.16) continue;
 
-    let pos = slotPos(track.start.ring, track.start.slot);
+    let activeRing = track.start.ring;
+    let curAngle = slotAngle(track.start.slot);
+    let pos = ringPointAtAngle(activeRing, curAngle);
     let moveKind = 'step';
+    let onRingStream = activeRing >= rule.lockedRings;
+
     for (const mv of track.moves) {
       if (tNow >= mv.t && tNow <= mv.t + 1) {
         const u = tNow - mv.t;
-        const a = slotPos(mv.from.ring, mv.from.slot);
-        const b = slotPos(mv.to.ring, mv.to.slot);
-        const lift = mv.kind === 'jump' || mv.kind === 'ascend' ? Math.sin(u * Math.PI) * 58 : Math.sin(u * Math.PI) * 14;
-        pos = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - lift };
         moveKind = mv.kind;
+        if (mv.from.ring === mv.to.ring && mv.from.ring >= rule.lockedRings) {
+          // 同环顺滑弧线传导：严格贴合圆环椭圆，绝不跳动
+          activeRing = mv.from.ring;
+          const a0 = slotAngle(mv.from.slot);
+          const a1 = slotAngle(mv.to.slot);
+          let da = ((a1 - a0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+          if (da < 0.001) da = stepAngle;
+          curAngle = a0 + da * u;
+          pos = ringPointAtAngle(activeRing, curAngle);
+          onRingStream = true;
+        } else if (mv.from.ring >= rule.lockedRings && mv.to.ring >= rule.lockedRings) {
+          // 跨环平滑螺旋过渡（升维 / 逆流）
+          const a0 = slotAngle(mv.from.slot);
+          const a1 = slotAngle(mv.to.slot);
+          let da = a1 - a0;
+          if (da > Math.PI) da -= Math.PI * 2;
+          if (da < -Math.PI) da += Math.PI * 2;
+          const ease = u * u * (3 - 2 * u);
+          const local0 = mv.from.ring - rule.lockedRings;
+          const local1 = mv.to.ring - rule.lockedRings;
+          const r0 = visibleRingRadius(local0);
+          const r1 = visibleRingRadius(local1);
+          const r = r0 + (r1 - r0) * ease;
+          const a = a0 + da * ease;
+          const lift0 = Math.sin(time * 1.4 + local0 * 0.7) * 3.2 - local0 * 5;
+          const lift1 = Math.sin(time * 1.4 + local1 * 0.7) * 3.2 - local1 * 5;
+          const hover = lift0 + (lift1 - lift0) * ease;
+          pos = { x: RING_CX + Math.cos(a) * r, y: RING_CY + Math.sin(a) * r * RING_RATIO + hover };
+          onRingStream = false;
+        } else {
+          const p0 = slotPos(mv.from.ring, mv.from.slot);
+          const p1 = slotPos(mv.to.ring, mv.to.slot);
+          const ease = u * u * (3 - 2 * u);
+          pos = { x: p0.x + (p1.x - p0.x) * ease, y: p0.y + (p1.y - p0.y) * ease };
+          onRingStream = false;
+        }
         break;
       } else if (tNow > mv.t + 1) {
-        pos = slotPos(mv.to.ring, mv.to.slot);
+        activeRing = mv.to.ring;
+        curAngle = slotAngle(mv.to.slot);
+        pos = ringPointAtAngle(activeRing, curAngle);
+        onRingStream = activeRing >= rule.lockedRings;
       }
     }
-
-    let tr = pb.trails.get(track.id);
-    if (!tr) {
-      tr = [];
-      pb.trails.set(track.id, tr);
-    }
-    tr.push({ x: pos.x, y: pos.y - 14 });
-    if (tr.length > 14) tr.shift();
 
     const rgb = moveKind === 'jump' || moveKind === 'ascend'
       ? '255,224,110'
@@ -899,29 +1032,90 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
         ? '108,242,255'
         : moveKind === 'reverse'
           ? '208,160,255'
-          : '116,255,232';
+          : speedNorm > 0.65
+            ? '188,255,214'
+            : '116,255,232';
 
-    if (tr.length >= 2) {
-      c.strokeStyle = `rgba(${rgb}, 0.88)`;
-      c.lineWidth = 3.4;
-      c.lineCap = 'round';
-      c.shadowColor = `rgba(${rgb}, 1)`;
-      c.shadowBlur = 14;
-      c.beginPath();
-      tr.forEach((pt, idx) => (idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y)));
-      c.stroke();
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+
+    if (onRingStream) {
+      // 沿环流光带：起势短而凝实，加速后拉长成半环炽烈流光
+      const arcSpan = 0.58 + speedNorm * 2.15;
+      const segs = 24;
+      for (let i = 0; i < segs; i++) {
+        const k0 = i / segs;
+        const k1 = (i + 1) / segs;
+        const ang0 = curAngle - arcSpan * (1 - k0);
+        const ang1 = curAngle - arcSpan * (1 - k1);
+        const pt0 = ringPointAtAngle(activeRing, ang0);
+        const pt1 = ringPointAtAngle(activeRing, ang1);
+        const fade = k1 * k1;
+
+        // 外层宽幅光晕带
+        c.strokeStyle = `rgba(${rgb}, ${(fade * (0.22 + speedNorm * 0.18)).toFixed(3)})`;
+        c.lineWidth = 10 + fade * (8 + speedNorm * 6);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(pt0.x, pt0.y);
+        c.lineTo(pt1.x, pt1.y);
+        c.stroke();
+
+        // 中层主光流
+        c.strokeStyle = `rgba(${rgb}, ${(fade * 0.92).toFixed(3)})`;
+        c.lineWidth = 2.4 + fade * (4.4 + speedNorm * 2.2);
+        c.beginPath();
+        c.moveTo(pt0.x, pt0.y);
+        c.lineTo(pt1.x, pt1.y);
+        c.stroke();
+
+        // 前端白炽流芯
+        if (k1 > 0.55) {
+          const coreA = ((k1 - 0.55) / 0.45) * 0.96;
+          c.strokeStyle = `rgba(255, 255, 255, ${coreA.toFixed(3)})`;
+          c.lineWidth = 1.6 + coreA * 2.4;
+          c.beginPath();
+          c.moveTo(pt0.x, pt0.y);
+          c.lineTo(pt1.x, pt1.y);
+          c.stroke();
+        }
+      }
+    } else {
+      // 跨环螺旋光迹
+      let tr = pb.trails.get(track.id);
+      if (!tr) {
+        tr = [];
+        pb.trails.set(track.id, tr);
+      }
+      tr.push({ x: pos.x, y: pos.y });
+      if (tr.length > 16) tr.shift();
+      if (tr.length >= 2) {
+        c.strokeStyle = `rgba(${rgb}, 0.92)`;
+        c.lineWidth = 4.6;
+        c.lineCap = 'round';
+        c.shadowColor = `rgba(${rgb}, 1)`;
+        c.shadowBlur = 16;
+        c.beginPath();
+        tr.forEach((pt, idx) => (idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y)));
+        c.stroke();
+      }
     }
 
-    const g = c.createRadialGradient(pos.x, pos.y - 14, 2, pos.x, pos.y - 14, 22);
+    // 流光首端耀点（紧贴轨道）
+    const headR = 16 + speedNorm * 10;
+    const g = c.createRadialGradient(pos.x, pos.y, 1.5, pos.x, pos.y, headR);
     g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.35, `rgba(${rgb}, 0.96)`);
+    g.addColorStop(0.35, `rgba(${rgb}, 0.95)`);
     g.addColorStop(1, `rgba(${rgb}, 0)`);
     c.fillStyle = g;
     c.beginPath();
-    c.arc(pos.x, pos.y - 14, 22, 0, Math.PI * 2);
+    c.arc(pos.x, pos.y, headR, 0, Math.PI * 2);
     c.fill();
+    c.restore();
   }
   c.restore();
+
+  drawBufferedSeals(c);
 }
 
 function drawCallouts(c: CanvasRenderingContext2D): void {

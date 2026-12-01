@@ -154,12 +154,17 @@ export function buildTimeline(
         const from = fromOf(entry);
         const to = toOf(entry);
         const base = power.baseQi + (entry.baseQiDelta ?? 0);
-        setPower(track, t, base, power.multiplier);
-        beat('jump', `升维 · 基础气 +${entry.baseQiDelta ?? 0}`, from ?? here);
         if (from && to) {
+          const mult = power.multiplier * (entry.jumpMultFactor ?? 1);
+          setPower(track, t, base, mult);
+          const multLabel = entry.jumpMultFactor ? ` ×${entry.jumpMultFactor.toFixed(2)}` : '';
+          beat('jump', `升维跃迁${multLabel} · +${entry.baseQiDelta ?? 0}`, from, { big: true });
           track.end = undefined;
           track.moves.push({ t, from, to, kind: 'jump' });
           clocks.set(entry.pulseId, t + 1);
+        } else {
+          setPower(track, t, base, power.multiplier);
+          beat('amplify', `蓄气 +${entry.baseQiDelta ?? 0}（原环顺传）`, here);
         }
         break;
       }

@@ -62,21 +62,42 @@ describe('运转仿真引擎测试 (Tick Simulation Engine)', () => {
     expect(result.releasedCount).toBe(1);
   });
 
-  it('升维道韵：直接向外环跃迁且本次移动不消耗 TTL', () => {
+  it('升维道韵：触发概率跃迁时跳至外环、倍率×1.35 且免消耗 TTL', () => {
     const board = createInitialBoard(2);
-    // Ring 0 Slot 0 放升维道韵 LV1 (baseQi +15, 强制跃迁到 Ring 1)
+    // Ring 0 Slot 0 放升维道韵 LV1 (35% 概率跃迁至外环且倍率×1.35，baseQi +15)
     board[0].slots[0] = createDao('dao_jump', 1, 'jump_lv1');
     // Ring 1 对应槽位 (0*6/4 = 0) 放灵爆术 LV1
     board[1].slots[0] = createDao('dao_burst', 1, 'burst_lv1');
 
-    const result = simulateBoardTick(board);
+    // rng = 0.1 < 0.35，触发概率升维跃迁
+    const result = simulateBoardTick(board, () => 0.1);
 
     // 验证跃迁日志
     const jumpLog = result.logs.find((l) => l.action === 'FORCE_JUMP');
     expect(jumpLog).toBeDefined();
     expect(jumpLog?.detail).toContain('免TTL');
+    expect(jumpLog?.jumpMultFactor).toBe(1.35);
 
-    // baseQi = 10 + 15 = 25, multiplier = 1.0, 灵爆 LV1 系数 1.25 -> floor(25 * 1.0 * 1.25) = 31
+    // baseQi = 10 + 15 = 25, multiplier = 1.0 * 1.35 = 1.35, 灵爆 LV1 系数 1.25 -> floor(25 * 1.35 * 1.25) = 42
+    expect(result.turnQiGenerated).toBe(42);
+  });
+
+  it('升维道韵：未触发跃迁概率时留在原环顺传，不强制跳转外环', () => {
+    const board = createInitialBoard(2);
+    board[0].slots[0] = createDao('dao_jump', 1, 'jump_lv1');
+    // 同环下一格放灵爆术，验证未跃迁时沿原环顺传命中
+    board[0].slots[1] = createDao('dao_burst', 1, 'burst_same_ring');
+    board[1].slots[0] = createDao('dao_burst', 5, 'burst_outer_unused');
+
+    // rng = 0.99 >= 0.35，未触发跃迁
+    const result = simulateBoardTick(board, () => 0.99);
+
+    const jumpLog = result.logs.find((l) => l.action === 'FORCE_JUMP');
+    expect(jumpLog).toBeDefined();
+    expect(jumpLog?.toRing).toBeUndefined();
+    expect(jumpLog?.detail).toContain('未触发跃迁');
+
+    // 留在 Ring 0 顺传至 Slot 1 触发 LV1 灵爆: baseQi = 25, mult = 1.0, factor = 1.25 -> 31
     expect(result.turnQiGenerated).toBe(31);
   });
 
@@ -108,12 +129,13 @@ describe('运转仿真引擎测试 (Tick Simulation Engine)', () => {
     // Ring 1 Slot 1 放灵爆术 LV1 (增幅直入释放，触发极尽升华系数 +0.2 -> 1.45)
     board[1].slots[1] = createDao('dao_burst', 1, 'burst_lv1');
 
-    const result = simulateBoardTick(board);
+    // 确定性触发升维跃迁 (rng = 0.1 < 0.35)
+    const result = simulateBoardTick(board, () => 0.1);
     // baseQi = 25
-    // multiplier = 1.4
+    // multiplier = 1.0 * 1.35(升维倍率) + 0.4(周天道韵) = 1.75
     // 灵爆 LV1 连携系数 = 1.25 + 0.2 = 1.45
-    // 产出: floor(25 * 1.4 * 1.45) = 50
-    expect(result.turnQiGenerated).toBe(50);
+    // 产出: floor(25 * 1.75 * 1.45) = 63
+    expect(result.turnQiGenerated).toBe(63);
   });
 
   it('分光道韵：能量经过必定分裂出新能量', () => {
