@@ -5,7 +5,7 @@
 //   - 槽位填充 55%～65%（半随机/存在布阵瑕疵，留出玩家越阶反杀空间）
 //   - 携带真实天材地宝，战败后玩家可直接「杀人夺宝」
 // ============================================================
-import { ALL_DAO_IDS, createDao } from '../config';
+import { createDao } from '../config';
 import { simulateBoardTick } from '../engine';
 import type { DaoRhyme, RingTrack } from '../types';
 import { FOE_CUTIN_STYLE, type FoeArt } from './foes';
@@ -36,6 +36,7 @@ export interface OpponentProfile {
   cultivation: number;
   maxCultivation: number;
   estimatedPower: number;
+  powerScale: number;
   isHighRollBoss: boolean;
   allDaos: DaoRhyme[];
 }
@@ -120,15 +121,20 @@ export function generateOpponent(
     ).slice(0, ringFill);
 
     let hasAttackInRing = false;
+    let hasSplitInRing = false;
     slotIndices.forEach((sIdx, i) => {
       let configId: string;
       if (!hasAttackInRing && (i === slotIndices.length - 1 || rng() < 0.28)) {
         configId = pickOne(FOE_POOL_OFFENSIVE, rng);
         hasAttackInRing = true;
       } else {
-        configId = rng() < 0.18 ? pickOne(ALL_DAO_IDS, rng) : pickOne(FOE_POOL_FUNC, rng);
+        const funcChoices = hasSplitInRing
+          ? FOE_POOL_FUNC.filter((id) => id !== 'dao_chain')
+          : FOE_POOL_FUNC;
+        configId = pickOne(funcChoices, rng);
+        if (configId === 'dao_chain') hasSplitInRing = true;
       }
-      const lv = Math.min(5, Math.max(1, baseLv + (rng() < 0.2 ? 1 : 0)));
+      const lv = Math.min(5, Math.max(1, baseLv + (rng() < 0.18 ? 1 : 0)));
       const dao = createDao(configId, lv, nextStageUid('foe_dao'));
       board[r].slots[sIdx] = dao;
       allDaos.push(dao);
@@ -160,13 +166,17 @@ export function generateOpponent(
     fullCycleMode: true,
     treasureMods: evaluation.modifiers,
   });
-  // 第 1 关做温和压制，确保新局上手顺滑可越阶击杀；后续完全由对称引擎驱动
-  const rawPower = Math.max(28, previewSim.turnQiGenerated);
-  const estimatedPower = stageIndex === 0 ? Math.min(rawPower, 130) : rawPower;
+  // 关卡平滑曲线护栏：保留不同魔修之间的强弱波动（普通 0.75x~1.25x，天胡魔头 1.25x~1.55x），绝不出现亿万级死局
+  const rawPower = Math.max(24, previewSim.turnQiGenerated);
+  const targetRef = Math.max(45, Math.round(rule.threshold * (stageIndex === 0 ? 0.85 : 0.72)));
+  const minBand = Math.round(targetRef * (isHighRollBoss ? 1.15 : 0.75));
+  const maxBand = Math.round(targetRef * (isHighRollBoss ? 1.55 : 1.25));
+  const clampedPower = Math.max(minBand, Math.min(maxBand, rawPower));
+  const powerScale = Number((clampedPower / rawPower).toFixed(4));
+  const estimatedPower = clampedPower;
 
-  // 魔修修为（血条）设为约为其 1~1.6 轮威压与关卡基准的融合，保证 1~2 轮精彩对波决胜
-  const baseCult = Math.max(rule.threshold, Math.round(estimatedPower * (stageIndex === 0 ? 0.65 : 1.15)));
-  const maxCultivation = Math.max(55, baseCult);
+  // 魔修修为（血条）约等于 1.1~1.5 轮基准威压，确保 1~2 回合紧凑分胜负
+  const maxCultivation = Math.max(55, Math.round(estimatedPower * (stageIndex === 0 ? 1.15 : 1.4)));
   const style = FOE_CUTIN_STYLE[rule.foeArt];
   const displayName = isHighRollBoss
     ? `${rule.foeName} · 【${pickOne(HIGH_ROLL_TITLES, rng)}】`
@@ -185,6 +195,7 @@ export function generateOpponent(
     cultivation: maxCultivation,
     maxCultivation,
     estimatedPower,
+    powerScale,
     isHighRollBoss,
     allDaos,
   };
@@ -200,7 +211,8 @@ export function simulateOpponentTurn(
     treasureMods: opponent.evaluation.modifiers,
   });
   const rawPower = Math.max(18, sim.turnQiGenerated);
-  const power = opponent.unlockedRings <= 2 ? Math.min(rawPower, Math.round(opponent.estimatedPower * 1.25)) : rawPower;
+  const scaled = Math.max(18, Math.round(rawPower * opponent.powerScale));
+  const power = Math.min(Math.round(opponent.estimatedPower * 1.4), scaled);
 
   let critCount = 0;
   let splitCount = 0;

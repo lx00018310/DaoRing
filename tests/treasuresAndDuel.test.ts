@@ -178,4 +178,16 @@ describe('对称高一环魔修生成与修为一体对波结算', () => {
       expect(orderA).toEqual(['PLAYER_CLIMAX', 'PLAYER_SALVO', 'FOE_CLIMAX', 'FOE_SALVO']);
     }
   });
+
+  it('防数值膨胀回归：第 1 关至第 12 关魔修威压与修为均落在平滑可打区间，绝不飙升至亿万级', () => {
+    const f1 = generateOpponent(0, 1, () => 0.5);
+    expect(f1.estimatedPower).toBeLessThanOrEqual(120);
+    expect(f1.maxCultivation).toBeLessThanOrEqual(150);
+
+    const f12 = generateOpponent(11, 12, () => 0.5);
+    const sim12 = simulateOpponentTurn(f12, () => 0.2);
+    expect(f12.estimatedPower).toBeLessThanOrEqual(180000);
+    expect(sim12.power).toBeLessThanOrEqual(250000);
+    expect(f12.maxCultivation).toBeLessThanOrEqual(250000);
+  });
 });
