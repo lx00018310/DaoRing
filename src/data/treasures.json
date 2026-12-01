@@ -1,0 +1,200 @@
+{
+  "treasures": [
+    {
+      "id": "tr_bamboo",
+      "name": "万年青竹",
+      "glyph": "竹",
+      "tags": ["木", "剑"],
+      "rarity": "rare",
+      "price": 75,
+      "description": "万剑诀释放系数 +0.25，基础气初始 +8",
+      "modifiers": { "swordFactorBonus": 0.25, "initialBaseQiBonus": 8 }
+    },
+    {
+      "id": "tr_gengjin",
+      "name": "庚金精魄",
+      "glyph": "金",
+      "tags": ["金", "剑"],
+      "rarity": "rare",
+      "price": 85,
+      "description": "暴击率 +12%，暴击倍率 +0.35",
+      "modifiers": { "critChanceBonus": 0.12, "critFactorBonus": 0.35 }
+    },
+    {
+      "id": "tr_thunder_sand",
+      "name": "九天玄雷砂",
+      "glyph": "雷",
+      "tags": ["雷", "金"],
+      "rarity": "rare",
+      "price": 85,
+      "description": "灵爆术释放系数 +0.30，暴击率 +8%",
+      "modifiers": { "burstFactorBonus": 0.3, "critChanceBonus": 0.08 }
+    },
+    {
+      "id": "tr_crimson_fire",
+      "name": "赤炎真火",
+      "glyph": "炎",
+      "tags": ["雷", "阵"],
+      "rarity": "rare",
+      "price": 80,
+      "description": "所有释放系数 +0.20，初始倍率 +0.25",
+      "modifiers": { "releaseFactorBonus": 0.2, "initialMultBonus": 0.25 }
+    },
+    {
+      "id": "tr_void_liquid",
+      "name": "太虚灵液",
+      "glyph": "虚",
+      "tags": ["阵", "木"],
+      "rarity": "rare",
+      "price": 80,
+      "description": "升维跃迁概率 +15%，分光额外分裂概率 +15%",
+      "modifiers": { "jumpChanceBonus": 0.15, "extraSplitChanceBonus": 0.15 }
+    },
+    {
+      "id": "tr_star_jade",
+      "name": "星辰寒玉",
+      "glyph": "星",
+      "tags": ["阵", "金"],
+      "rarity": "rare",
+      "price": 85,
+      "description": "升维跃迁倍率额外 +0.25，初始倍率 +0.20",
+      "modifiers": { "jumpMultBonus": 0.25, "initialMultBonus": 0.2 }
+    },
+    {
+      "id": "tr_lotus_dew",
+      "name": "青莲心露",
+      "glyph": "莲",
+      "tags": ["木", "阵"],
+      "rarity": "common",
+      "price": 65,
+      "description": "基础气初始 +16，对波胜出修为吸纳 +6%",
+      "modifiers": { "initialBaseQiBonus": 16, "drainRatioBonus": 0.06 }
+    },
+    {
+      "id": "tr_earth_essence",
+      "name": "玄黄母气",
+      "glyph": "黄",
+      "tags": ["木", "金"],
+      "rarity": "rare",
+      "price": 90,
+      "description": "基础气初始 +22，最终总威压 ×1.12",
+      "modifiers": { "initialBaseQiBonus": 22, "flatPowerMult": 1.12 }
+    },
+    {
+      "id": "tr_sword_bone",
+      "name": "古剑剑骨",
+      "glyph": "剑",
+      "tags": ["剑", "金"],
+      "rarity": "common",
+      "price": 70,
+      "description": "万剑诀释放系数 +0.22，暴击倍率 +0.25",
+      "modifiers": { "swordFactorBonus": 0.22, "critFactorBonus": 0.25 }
+    },
+    {
+      "id": "tr_thunder_wood",
+      "name": "雷击桃木",
+      "glyph": "桃",
+      "tags": ["雷", "木"],
+      "rarity": "common",
+      "price": 70,
+      "description": "灵爆术释放系数 +0.24，基础气初始 +10",
+      "modifiers": { "burstFactorBonus": 0.24, "initialBaseQiBonus": 10 }
+    },
+    {
+      "id": "tr_prism_core",
+      "name": "分光棱晶",
+      "glyph": "棱",
+      "tags": ["剑", "阵"],
+      "rarity": "common",
+      "price": 75,
+      "description": "分光额外分裂概率 +20%，初始倍率 +0.15",
+      "modifiers": { "extraSplitChanceBonus": 0.2, "initialMultBonus": 0.15 }
+    },
+    {
+      "id": "tr_purple_orb",
+      "name": "紫霄雷珠",
+      "glyph": "珠",
+      "tags": ["雷", "剑"],
+      "rarity": "common",
+      "price": 75,
+      "description": "所有释放系数 +0.18，暴击率 +10%",
+      "modifiers": { "releaseFactorBonus": 0.18, "critChanceBonus": 0.1 }
+    }
+  ],
+  "tagSynergies": [
+    {
+      "tag": "剑",
+      "name": "剑意共鸣",
+      "thresholds": [
+        { "count": 2, "desc": "万剑诀释放系数 +0.35", "modifiers": { "swordFactorBonus": 0.35 } },
+        { "count": 3, "desc": "万剑诀释放系数 +0.75，最终总威压 ×1.18", "modifiers": { "swordFactorBonus": 0.75, "flatPowerMult": 1.18 } }
+      ]
+    },
+    {
+      "tag": "雷",
+      "name": "九霄雷引",
+      "thresholds": [
+        { "count": 2, "desc": "灵爆术释放系数 +0.40", "modifiers": { "burstFactorBonus": 0.4 } },
+        { "count": 3, "desc": "灵爆术释放系数 +0.85，暴击率 +15%", "modifiers": { "burstFactorBonus": 0.85, "critChanceBonus": 0.15 } }
+      ]
+    },
+    {
+      "tag": "金",
+      "name": "庚金锐气",
+      "thresholds": [
+        { "count": 2, "desc": "暴击率 +15%，暴击倍率 +0.35", "modifiers": { "critChanceBonus": 0.15, "critFactorBonus": 0.35 } },
+        { "count": 3, "desc": "暴击率 +28%，暴击倍率 +0.75", "modifiers": { "critChanceBonus": 0.28, "critFactorBonus": 0.75 } }
+      ]
+    },
+    {
+      "tag": "木",
+      "name": "青木生机",
+      "thresholds": [
+        { "count": 2, "desc": "初始基础气 +24，修为吸纳 +8%", "modifiers": { "initialBaseQiBonus": 24, "drainRatioBonus": 0.08 } },
+        { "count": 3, "desc": "初始基础气 +52，修为吸纳 +15%", "modifiers": { "initialBaseQiBonus": 52, "drainRatioBonus": 0.15 } }
+      ]
+    },
+    {
+      "tag": "阵",
+      "name": "周天阵枢",
+      "thresholds": [
+        { "count": 2, "desc": "升维跃迁概率 +15%，初始倍率 +0.35", "modifiers": { "jumpChanceBonus": 0.15, "initialMultBonus": 0.35 } },
+        { "count": 3, "desc": "升维跃迁概率 +28%，升维倍率 +0.40，初始倍率 +0.70", "modifiers": { "jumpChanceBonus": 0.28, "jumpMultBonus": 0.4, "initialMultBonus": 0.7 } }
+      ]
+    }
+  ],
+  "recipes": [
+    {
+      "id": "recipe_bamboo_sword_box",
+      "name": "本命·青竹蜂云剑匣",
+      "glyph": "匣",
+      "ingredients": ["tr_bamboo", "tr_gengjin"],
+      "description": "万年青竹与庚金精魄融炼成匣：万剑诀释放系数 +0.65，最终威压 ×1.25",
+      "modifiers": { "swordFactorBonus": 0.65, "flatPowerMult": 1.25 }
+    },
+    {
+      "id": "recipe_purple_thunder_tower",
+      "name": "本命·紫霄劫雷塔",
+      "glyph": "塔",
+      "ingredients": ["tr_thunder_sand", "tr_crimson_fire"],
+      "description": "玄雷砂合赤炎真火铸塔：灵爆术释放系数 +0.75，暴击率 +20%，最终威压 ×1.22",
+      "modifiers": { "burstFactorBonus": 0.75, "critChanceBonus": 0.2, "flatPowerMult": 1.22 }
+    },
+    {
+      "id": "recipe_void_mirror",
+      "name": "本命·混元周天鉴",
+      "glyph": "鉴",
+      "ingredients": ["tr_void_liquid", "tr_star_jade"],
+      "description": "太虚灵液淬星辰寒玉：升维概率 +20%，升维倍率 +0.40，分光额外分裂 +20%",
+      "modifiers": { "jumpChanceBonus": 0.2, "jumpMultBonus": 0.4, "extraSplitChanceBonus": 0.2 }
+    },
+    {
+      "id": "recipe_creation_cauldron",
+      "name": "本命·造化生息鼎",
+      "glyph": "鼎",
+      "ingredients": ["tr_lotus_dew", "tr_earth_essence"],
+      "description": "青莲心露融玄黄母气：初始基础气 +38，对波胜出修为吸纳 +15%（最高达 50%）",
+      "modifiers": { "initialBaseQiBonus": 38, "drainRatioBonus": 0.15, "flatPowerMult": 1.15 }
+    }
+  ]
+}

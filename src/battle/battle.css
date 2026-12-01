@@ -1089,3 +1089,188 @@ html, body {
   color: #ffe89a;
   font-weight: 700;
 }
+
+/* ---------------- 天材地宝、神识窥探与杀人夺宝坊市样式 ---------------- */
+.gold-btn {
+  border-color: rgba(255, 218, 114, 0.58);
+  color: #ffe89e;
+}
+.treasures-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.tr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(12, 28, 36, 0.9);
+  border: 1px solid rgba(132, 248, 228, 0.42);
+  color: #dcfff8;
+  cursor: pointer;
+}
+.tr-chip.forged {
+  background: linear-gradient(135deg, rgba(255, 214, 96, 0.34), rgba(255, 128, 56, 0.28));
+  border-color: #ffe484;
+  color: #fff6c8;
+  box-shadow: 0 0 12px rgba(255, 210, 96, 0.48);
+}
+.tr-chip.syn {
+  background: rgba(176, 134, 255, 0.2);
+  border-color: rgba(206, 166, 255, 0.58);
+  color: #ebd6ff;
+}
+.tr-chip.craftable {
+  background: rgba(255, 196, 68, 0.24);
+  border-color: #ffd866;
+  color: #fff2b2;
+  animation: craftPulse 1.4s ease-in-out infinite;
+}
+@keyframes craftPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(255, 216, 102, 0.4); }
+  50% { box-shadow: 0 0 16px rgba(255, 216, 102, 0.95); }
+}
+.foe-tr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.foe-ring-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 86, 68, 0.2);
+  border: 1px solid rgba(255, 114, 88, 0.48);
+  color: #ffcab8;
+  white-space: nowrap;
+}
+.m-panel.rival {
+  border-color: #ff8e72;
+  background: linear-gradient(135deg, rgba(220, 42, 48, 0.34), rgba(16, 8, 14, 0.96) 68%);
+  box-shadow: 0 0 0 3px #090d12, 0 18px 46px rgba(0, 0, 0, 0.85), inset 0 0 42px rgba(255, 76, 62, 0.42);
+}
+.loot-sec-title {
+  margin: 14px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffe494;
+  letter-spacing: 0.06em;
+}
+.loot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+.loot-card {
+  position: relative;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: rgba(15, 30, 40, 0.88);
+  border: 1.5px solid rgba(136, 240, 224, 0.3);
+  color: #eef9f8;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s, border-color 0.14s;
+}
+.loot-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+  border-color: #ffd972;
+}
+.loot-card.claimed {
+  border-color: #76ffe4;
+  background: rgba(22, 62, 58, 0.65);
+}
+.loot-card.craft-hit {
+  border-color: #ffe072;
+  box-shadow: 0 0 20px rgba(255, 214, 96, 0.35);
+}
+.loot-card:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+.craft-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 214, 92, 0.28), rgba(255, 136, 62, 0.24));
+  border: 1px solid #ffe072;
+  color: #fff3b8;
+  font-size: 11px;
+  font-weight: 700;
+}
+.loot-daos-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.shop-card {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(24, 20, 32, 0.86);
+  border: 1px solid rgba(255, 210, 114, 0.34);
+  color: #f4ece0;
+  text-align: left;
+  cursor: pointer;
+}
+.shop-card:hover:not(:disabled) {
+  border-color: #ffe284;
+  background: rgba(42, 32, 22, 0.92);
+}
+.shop-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.shop-price {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 118, 72, 0.22);
+  border: 1px solid rgba(255, 146, 96, 0.5);
+  color: #ffd0b0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.spy-rings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+.spy-ring-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(12, 24, 32, 0.82);
+  border: 1px solid rgba(132, 240, 226, 0.2);
+  font-size: 12px;
+}
+.spy-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.spy-slot {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}

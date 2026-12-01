@@ -14,10 +14,10 @@ import {
   resetComboCounter,
   updateComboCounter,
   openRewardModal,
+  openSpyModal,
   
   resetDisplayedCultivation,
   
-  playFoeCounterCutIn,
   renderHand,
   setHint,
   toast,
@@ -31,7 +31,7 @@ import {
 } from './render';
 import { sfx } from './sfx';
 import {
-  applyTripleFusion, getBattleState, jumpToStageState, quickFillActiveRing, startNewRunState,
+  applyTripleFusion, fleeAndRerollOpponent, getBattleState, jumpToStageState, quickFillActiveRing, startNewRunState,
   startZhouTianPlayback, stepCamera, tickPlayback,
 } from './state';
 
@@ -90,6 +90,21 @@ bindCanvasInput(canvas, {
 });
 
 $('btn-run').addEventListener('click', onRunClick);
+$('btn-spy').addEventListener('click', () => {
+  if (getBattleState().playback) return;
+  sfx.chime(2);
+  openSpyModal();
+});
+$('btn-flee').addEventListener('click', () => {
+  const res = fleeAndRerollOpponent();
+  if (!res.ok) {
+    toast('修为不足以遁走，只能背水一战！');
+    return;
+  }
+  sfx.chime(1);
+  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+  toast(`已耗 ${res.cost} 修为遁走，前方遭遇新魔修「${res.opponent.name}」！`, 3000);
+});
 $('btn-zoom').addEventListener('click', () => setZoom(!getBattleState().camera.isZoomedIn, updateZoomButtonLabel));
 $('btn-autofill').addEventListener('click', () => {
   const placed = quickFillActiveRing();
@@ -147,27 +162,36 @@ function loop(now: number): void {
       const sumQi = all.reduce((acc, a) => acc + a.qi, 0);
       updateComboCounter(all.length, sumQi);
     },
-    onClimaxStart: (attacks, totalQi) => {
+    onClimaxStart: (attacks, totalQi, clash) => {
       sfx.win();
-      playMangaClimax(attacks, totalQi);
-      setHint(`蓄势已满！${attacks.length} 招同屏汇聚，准备万法齐发！`);
+      playMangaClimax(attacks, totalQi, clash);
+      setHint(`双方威压碰撞：我方 ${totalQi} VS 魔修 ${clash.foePower}！`);
     },
-    onSalvoFire: (attacks, totalQi) => {
+    onSalvoFire: (attacks, totalQi, clash) => {
       hideMangaClimax();
-      fireBufferedSalvo(attacks, totalQi);
+      fireBufferedSalvo(attacks, totalQi, clash);
     },
     onHudUpdate: updateHud,
     onCultivationChanged: animateTotalCultivation,
-    onPlaybackComplete: (finalQi, outcome) => {
+    onPlaybackComplete: (finalQi, outcome, clash) => {
       finishComboCounter(lastReleaseStreak); lastReleaseStreak = 0;
+      updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, finalQi);
       if (outcome === 'ASCENDED') {
         sfx.win();
         openEndModal(true, startNewRun);
       } else if (outcome === 'REWARD') {
         sfx.win();
         openRewardModal();
+      } else if (outcome === 'FALLEN') {
+        sfx.fail();
+        openEndModal(false, startNewRun);
+      } else if (outcome === 'CONTINUE') {
+        toast(`对波胜出！削减魔修 ${clash.foeLoss} 修为，炼化吸纳 +${clash.playerGain} 修为！`, 3200);
+        setHint('魔修尚余残喘，可调整阵盘再催「周天」一举斩杀夺宝！');
       } else {
-        void playFoeCounterCutIn(finalQi, startNewRun);
+        sfx.fail();
+        toast(`对波落于下风（${clash.playerPower} vs ${clash.foePower}），损修为 ${clash.playerLoss}！可调阵再战或「遁走换敌」。`, 3400);
+        setHint('点「👁 窥探魔修」摸清对面阵法后微调道韵顺序，即可越阶反杀！');
       }
     },
   });

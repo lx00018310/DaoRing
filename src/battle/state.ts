@@ -10,6 +10,21 @@ import type { DaoRhyme, GameState, KarmaProfile, RelicConfig, RingTrack, RunStat
 import { formatQi, shortName } from './daoVisual';
 import { buildTimeline, pulseStateAt, type Beat, type SlotRef, type Timeline } from './timeline';
 import {
+  ALL_TREASURE_IDS,
+  evaluateTreasures,
+  getTreasureConfig,
+  type RecipeConfig,
+  type TreasureEvaluation,
+} from './treasures';
+import {
+  generateOpponent,
+  resolveCultivationClash,
+  simulateOpponentTurn,
+  type ClashResult,
+  type OpponentProfile,
+  type OpponentTurnSim,
+} from './opponent';
+import {
   SLOTS_PER_RING,
   TOTAL_STAGES,
   createOpeningHand,
@@ -67,6 +82,10 @@ export interface Playback {
   ringStartClock: number;
   activeAnimRing: number;
   currentSpeed: number;
+  foeSim: OpponentTurnSim;
+  foeShownPower: number;
+  clash: ClashResult;
+  clashApplied: boolean;
 }
 
 export interface PathLink {
@@ -89,10 +108,32 @@ export interface KarmaResult {
   profile: KarmaProfile;
 }
 
+
+export interface LootOffer {
+  foeName: string;
+  foeTreasureOptions: string[];
+  freeDaos: DaoRhyme[];
+  claimedFreeTreasureId: string | null;
+  claimedFreeDaos: boolean;
+  extraStealPrice: number;
+  boughtExtraSteal: boolean;
+  charmUpgradePrice: number;
+  boughtCharmUpgrade: boolean;
+  mysteryTreasureId: string | null;
+  mysteryTreasurePrice: number;
+  boughtMysteryTreasure: boolean;
+}
+
 export interface BattleStateSnapshot {
   readonly stageIndex: number;
   readonly qi: number;
   readonly maxQi: number;
+  readonly cultivation: number;
+  readonly treasures: readonly string[];
+  readonly treasureEval: TreasureEvaluation;
+  readonly opponent: OpponentProfile;
+  readonly pendingLoot: LootOffer | null;
+  readonly fleeCost: number;
   readonly maxSingleQi: number;
   readonly totalCultivation: number;
   readonly runStats: Readonly<RunStats>;
@@ -122,6 +163,9 @@ let maxSingleQi = 0;
 let totalCultivation = 0;
 let runStats: RunStats = emptyStats();
 let relics: string[] = [];
+let treasures: string[] = [];
+let opponent: OpponentProfile = generateOpponent(0, 1, () => 0.35);
+let pendingLoot: LootOffer | null = null;
 let pendingRelicChoices: RelicConfig[] = [];
 let ledger: LedgerEntry[] = [];
 let lastTurnSummary: { baseQi: number; mult: number; totalQi: number } | null = null;
@@ -160,6 +204,12 @@ export function getBattleState(): BattleStateSnapshot {
     stageIndex,
     qi,
     maxQi,
+    cultivation: qi,
+    treasures,
+    treasureEval: evaluateTreasures(treasures),
+    opponent,
+    pendingLoot,
+    fleeCost: 12 + stageIndex * 6,
     maxSingleQi,
     totalCultivation,
     runStats,
@@ -219,7 +269,10 @@ export function startNewRunState(rng: () => number = Math.random): void {
   totalCultivation = 0;
   runStats = emptyStats();
   relics = [];
+  const openTr = ALL_TREASURE_IDS[Math.floor(rng() * ALL_TREASURE_IDS.length) % ALL_TREASURE_IDS.length];
+  treasures = [openTr];
   pendingRelicChoices = [];
+  pendingLoot = null;
   ledger = [];
   lastTurnSummary = null;
   lastClearOverkill = false;
@@ -228,6 +281,7 @@ export function startNewRunState(rng: () => number = Math.random): void {
   runStatus = 'PLAYING';
   board = createTwelveRingBoard(1);
   hand = createOpeningHand();
+  opponent = generateOpponent(0, 1, rng);
 
   for (let i = 0; i < bonuses.initialHand; i++) {
     const id = ALL_DAO_IDS[Math.floor(rng() * ALL_DAO_IDS.length)];
@@ -248,10 +302,16 @@ export function jumpToStageState(targetIdx: number): StageRule {
   qi = maxQi;
   runStatus = 'PLAYING';
   pendingRelicChoices = [];
+  pendingLoot = null;
+  const trCount = Math.min(4, 1 + rule.realmIndex);
+  treasures = ALL_TREASURE_IDS.slice(0, trCount);
   ledger = [];
   lastTurnSummary = null;
+  lastClearOverkill = false;
+  rewardRerollsLeft = 1;
   karmaSettled = null;
   board = createTwelveRingBoard(rule.unlockedRings);
+  opponent = generateOpponent(stageIndex, rule.unlockedRings);
 
   const put = (r: number, s: number, id: string, lv: number) => {
     if (r < rule.unlockedRings) board[r].slots[s] = createDao(id, Math.min(5, lv), nextStageUid('pre'));
@@ -435,23 +495,42 @@ function recordLedgerEntry(beat: Beat): void {
 export function startZhouTianPlayback(rng: () => number = Math.random): Playback | null {
   if (playback || runStatus !== 'PLAYING') return null;
   const rule = currentRule();
-  qi = Math.max(0, qi - rule.turnCost);
+  // 运转消耗少量修为（保底留 1 点修为进入对波，不因启动自身先暴毙）
+  const turnSpend = Math.max(0, Math.min(Math.round(rule.turnCost * 0.5), qi - 1));
+  qi = Math.max(1, qi - turnSpend);
   runStats.turnsPlayed += 1;
   selectedCardUid = null;
   inspectedSlot = null;
   ledger = [];
   lastTurnSummary = null;
 
-  const sim = simulateBoardTick(board, rng, { relics: [...relics], fullCycleMode: true });
-  const timeline = buildTimeline(sim.logs, BOARD.initialBaseQi, BOARD.initialMultiplier);
+  const playerEval = evaluateTreasures(treasures);
+  const sim = simulateBoardTick(board, rng, {
+    relics: [...relics],
+    fullCycleMode: true,
+    treasureMods: playerEval.modifiers,
+  });
+  const initBase = BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
+  const initMult = BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
+  const timeline = buildTimeline(sim.logs, initBase, initMult);
+
+  const foeSim = simulateOpponentTurn(opponent, rng);
+  const clash = resolveCultivationClash(
+    sim.turnQiGenerated,
+    foeSim.power,
+    qi,
+    opponent.cultivation,
+    playerEval.modifiers.drainRatioBonus ?? 0,
+  );
+
   playback = {
     timeline,
     clock: 0,
     beatIdx: 0,
     shownQi: 0,
     bufferedQi: 0,
-    baseQi: BOARD.initialBaseQi,
-    mult: BOARD.initialMultiplier,
+    baseQi: initBase,
+    mult: initMult,
     phase: 'ORBIT',
     phaseTimer: 0,
     done: false,
@@ -465,6 +544,10 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     ringStartClock: 0,
     activeAnimRing: 0,
     currentSpeed: 2.6,
+    foeSim,
+    foeShownPower: 0,
+    clash,
+    clashApplied: false,
   };
   return playback;
 }
@@ -475,15 +558,17 @@ export interface BeatContext {
   releaseStreak: number;
 }
 
+export type PlaybackOutcome = 'ASCENDED' | 'REWARD' | 'CONTINUE' | 'COUNTER' | 'FALLEN';
+
 export interface PlaybackTickCallbacks {
   onEmptyConduit: (ring: number, slot: number) => void;
   onBeat: (beat: Beat, ctx: BeatContext) => void;
   onAttackBuffered?: (attack: BufferedAttack, all: readonly BufferedAttack[]) => void;
-  onClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number) => void;
-  onSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number) => void;
+  onClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number, clash: ClashResult) => void;
+  onSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number, clash: ClashResult) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
   onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
-  onPlaybackComplete: (totalQi: number, outcome: 'ASCENDED' | 'REWARD' | 'COUNTER') => void;
+  onPlaybackComplete: (totalQi: number, outcome: PlaybackOutcome, clash: ClashResult) => void;
 }
 
 export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
@@ -506,6 +591,8 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
     const speed = 2.6 + 10.9 * Math.pow(ringProgress, 1.8);
     playback.currentSpeed = speed;
     playback.clock += dt * speed;
+    const orbitFrac = Math.min(1, playback.clock / Math.max(1, tl.maxT + 0.4));
+    playback.foeShownPower = Math.round(playback.foeSim.power * Math.pow(orbitFrac, 1.15));
 
     for (const track of tl.pulses) {
       for (const mv of track.moves) {
@@ -561,25 +648,30 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
     }
 
     if (playback.clock >= tl.maxT + 0.65) {
-      if (playback.bufferedAttacks.length > 0) {
-        playback.phase = 'CLIMAX';
-        const cnt = playback.bufferedAttacks.length;
-        playback.phaseTimer = cnt >= 4 ? 1.25 : cnt >= 2 ? 1.05 : 0.72;
-        cb.onClimaxStart?.(playback.bufferedAttacks, tl.totalQi);
-      } else {
-        playback.phase = 'HOLD';
-        playback.done = true;
-        playback.holdTimer = 0.65;
-        cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
-      }
+      playback.foeShownPower = playback.foeSim.power;
+      playback.phase = 'CLIMAX';
+      const cnt = Math.max(1, playback.bufferedAttacks.length);
+      playback.phaseTimer = cnt >= 4 ? 1.25 : cnt >= 2 ? 1.05 : 0.78;
+      cb.onClimaxStart?.(playback.bufferedAttacks, tl.totalQi, playback.clash);
     }
   } else if (playback.phase === 'CLIMAX') {
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
       playback.phase = 'SALVO';
-      playback.phaseTimer = 0.62;
+      playback.phaseTimer = 0.68;
       playback.shownQi = tl.totalQi;
-      cb.onSalvoFire?.(playback.bufferedAttacks, tl.totalQi);
+      if (!playback.clashApplied) {
+        playback.clashApplied = true;
+        const cl = playback.clash;
+        if (cl.winner === 'player') {
+          opponent.cultivation = Math.max(0, opponent.cultivation - cl.foeLoss);
+          qi += cl.playerGain;
+          maxQi = Math.max(maxQi, qi);
+        } else {
+          qi = Math.max(0, qi - cl.playerLoss);
+        }
+      }
+      cb.onSalvoFire?.(playback.bufferedAttacks, tl.totalQi, playback.clash);
       cb.onHudUpdate(playback.baseQi, playback.mult, tl.totalQi);
     }
   } else if (playback.phase === 'SALVO') {
@@ -595,9 +687,9 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
       const finalQi = playback.timeline.totalQi;
       const finalBase = playback.baseQi;
       const finalMult = playback.mult;
+      const clash = playback.clash;
       playback = null;
 
-      // 累加「本世总修为」与运行统计（永不在回合间清零）
       const prevCult = totalCultivation;
       totalCultivation += finalQi;
       runStats.totalQiGenerated = totalCultivation;
@@ -608,21 +700,26 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks): void {
       const crossed = CULTIVATION_MILESTONES.find((m) => prevCult < m && totalCultivation >= m) ?? null;
       cb.onCultivationChanged?.(prevCult, totalCultivation, crossed);
 
-      if (finalQi >= rule.threshold) {
+      if (opponent.cultivation <= 0) {
         runStats.stagesCleared += 1;
-        lastClearOverkill = finalQi >= rule.threshold * 2;
+        lastClearOverkill = finalQi >= Math.max(rule.threshold * 2, opponent.estimatedPower * 1.8);
         rewardRerollsLeft = 1;
         if (stageIndex >= TOTAL_STAGES - 1) {
           runStatus = 'ASCENDED';
-          cb.onPlaybackComplete(finalQi, 'ASCENDED');
+          cb.onPlaybackComplete(finalQi, 'ASCENDED', clash);
         } else {
           runStatus = 'REWARD';
+          pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill);
           rollBreakthroughRelics(stageIndex + 1);
-          cb.onPlaybackComplete(finalQi, 'REWARD');
+          cb.onPlaybackComplete(finalQi, 'REWARD', clash);
         }
+      } else if (qi <= 0) {
+        runStatus = 'FALLEN';
+        cb.onPlaybackComplete(finalQi, 'FALLEN', clash);
+      } else if (clash.winner === 'player') {
+        cb.onPlaybackComplete(finalQi, 'CONTINUE', clash);
       } else {
-        lastClearOverkill = false;
-        cb.onPlaybackComplete(finalQi, 'COUNTER');
+        cb.onPlaybackComplete(finalQi, 'COUNTER', clash);
       }
     }
   }
@@ -967,4 +1064,172 @@ export function quickFillActiveRing(): number {
   }
   selectedCardUid = null;
   return count;
+}
+
+// ============================================================
+// 神识遁走换敌 & 战后「杀人夺宝 + 修为加购」一体化逻辑
+// ============================================================
+function buildLootOffer(
+  defeated: OpponentProfile,
+  ownedTreasures: readonly string[],
+  curStageIdx: number,
+  overkill: boolean,
+  rng: () => number = Math.random,
+): LootOffer {
+  const ownedSet = new Set(ownedTreasures);
+  const foeUnowned = defeated.treasures.filter((id) => !ownedSet.has(id));
+  const fallbackPool = ALL_TREASURE_IDS.filter((id) => !ownedSet.has(id) && !foeUnowned.includes(id));
+  const foeTreasureOptions = [...foeUnowned];
+  while (foeTreasureOptions.length < 2 && fallbackPool.length > 0) {
+    const idx = Math.floor(rng() * fallbackPool.length);
+    foeTreasureOptions.push(fallbackPool.splice(idx, 1)[0]);
+  }
+  if (foeTreasureOptions.length === 0) {
+    foeTreasureOptions.push(defeated.treasures[0] ?? ALL_TREASURE_IDS[0]);
+  }
+
+  const daoPool = [...defeated.allDaos];
+  for (let i = daoPool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [daoPool[i], daoPool[j]] = [daoPool[j], daoPool[i]];
+  }
+  const wantCount = overkill ? 5 : 4;
+  const freeDaos = daoPool.slice(0, wantCount).map((d) => createDao(d.configId, d.level, nextStageUid('steal_dao')));
+  while (freeDaos.length < wantCount) {
+    const id = ALL_DAO_IDS[Math.floor(rng() * ALL_DAO_IDS.length) % ALL_DAO_IDS.length];
+    freeDaos.push(createDao(id, Math.min(5, 1 + Math.floor(curStageIdx / 3)), nextStageUid('steal_dao')));
+  }
+
+  const mysteryCandidates = ALL_TREASURE_IDS.filter((id) => !ownedSet.has(id) && !foeTreasureOptions.includes(id));
+  const mysteryTreasureId = mysteryCandidates.length > 0
+    ? mysteryCandidates[Math.floor(rng() * mysteryCandidates.length)]
+    : null;
+  const baseScale = 1 + Math.floor(curStageIdx / 3) * 0.35;
+
+  return {
+    foeName: defeated.name,
+    foeTreasureOptions,
+    freeDaos,
+    claimedFreeTreasureId: null,
+    claimedFreeDaos: false,
+    extraStealPrice: Math.round(55 * baseScale),
+    boughtExtraSteal: false,
+    charmUpgradePrice: Math.round(45 * baseScale),
+    boughtCharmUpgrade: false,
+    mysteryTreasureId,
+    mysteryTreasurePrice: mysteryTreasureId ? Math.round(getTreasureConfig(mysteryTreasureId).price * baseScale) : 80,
+    boughtMysteryTreasure: false,
+  };
+}
+
+function addTreasureAndCheckForge(treasureId: string): RecipeConfig[] {
+  const beforeForged = new Set(evaluateTreasures(treasures).forgedRecipes.map((r) => r.id));
+  if (!treasures.includes(treasureId)) {
+    treasures.push(treasureId);
+  }
+  const afterForged = evaluateTreasures(treasures).forgedRecipes;
+  return afterForged.filter((r) => !beforeForged.has(r.id));
+}
+
+/** 消耗少量修为「神识遁走」，避开天胡魔头并重新搜寻一名本关魔修（至少保留 1 点修为） */
+export function fleeAndRerollOpponent(rng: () => number = Math.random): { ok: boolean; cost: number; opponent: OpponentProfile } {
+  const cost = 12 + stageIndex * 6;
+  if (playback || runStatus !== 'PLAYING' || qi <= cost) {
+    return { ok: false, cost, opponent };
+  }
+  qi = Math.max(1, qi - cost);
+  const rule = currentRule();
+  opponent = generateOpponent(stageIndex, rule.unlockedRings, rng);
+  return { ok: true, cost, opponent };
+}
+
+/** 战后免费夺宝：选择 1 件魔修天材地宝，并同时掠夺魔修的 4~5 枚真实道韵入囊 */
+export function claimFreeLootTreasure(treasureId: string): { ok: boolean; newlyForged: RecipeConfig[]; daosAdded: number } {
+  if (!pendingLoot || pendingLoot.claimedFreeTreasureId) return { ok: false, newlyForged: [], daosAdded: 0 };
+  if (!pendingLoot.foeTreasureOptions.includes(treasureId)) return { ok: false, newlyForged: [], daosAdded: 0 };
+  pendingLoot.claimedFreeTreasureId = treasureId;
+  const newlyForged = addTreasureAndCheckForge(treasureId);
+  let daosAdded = 0;
+  if (!pendingLoot.claimedFreeDaos) {
+    pendingLoot.claimedFreeDaos = true;
+    hand.push(...pendingLoot.freeDaos);
+    daosAdded = pendingLoot.freeDaos.length;
+  }
+  return { ok: true, newlyForged, daosAdded };
+}
+
+/** 修为加购 1：压血强夺魔修身上另一件天材地宝（底线保留 1 点修为） */
+export function buyExtraLootTreasure(treasureId: string): { ok: boolean; newlyForged: RecipeConfig[] } {
+  if (!pendingLoot || pendingLoot.boughtExtraSteal) return { ok: false, newlyForged: [] };
+  if (qi <= pendingLoot.extraStealPrice) return { ok: false, newlyForged: [] };
+  if (treasureId === pendingLoot.claimedFreeTreasureId) return { ok: false, newlyForged: [] };
+  qi = Math.max(1, qi - pendingLoot.extraStealPrice);
+  pendingLoot.boughtExtraSteal = true;
+  const newlyForged = addTreasureAndCheckForge(treasureId);
+  return { ok: true, newlyForged };
+}
+
+/** 修为加购 2：灵火淬炼——花修为给最低阶的已拥有道韵直接升 1 阶（底线保留 1 点修为） */
+export function buyLootCharmUpgrade(): { ok: boolean; upgraded: DaoRhyme | null } {
+  if (!pendingLoot || pendingLoot.boughtCharmUpgrade) return { ok: false, upgraded: null };
+  if (qi <= pendingLoot.charmUpgradePrice) return { ok: false, upgraded: null };
+  const rule = currentRule();
+  let best: { loc: 'board' | 'hand'; level: number; ring?: number; slot?: number; handIdx?: number; configId: string } | null = null;
+  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      const n = board[r].slots[s];
+      if (n && n.level < 5 && (!best || n.level < best.level)) {
+        best = { loc: 'board', level: n.level, ring: r, slot: s, configId: n.configId };
+      }
+    }
+  }
+  hand.forEach((c, idx) => {
+    if (c.level < 5 && (!best || c.level < best.level)) {
+      best = { loc: 'hand', level: c.level, handIdx: idx, configId: c.configId };
+    }
+  });
+  if (!best) return { ok: false, upgraded: null };
+
+  qi = Math.max(1, qi - pendingLoot.charmUpgradePrice);
+  pendingLoot.boughtCharmUpgrade = true;
+  const upg = createDao(best.configId, best.level + 1, nextStageUid('forge_upg'));
+  if (best.loc === 'board' && best.ring !== undefined && best.slot !== undefined) {
+    board[best.ring].slots[best.slot] = upg;
+  } else if (best.loc === 'hand' && best.handIdx !== undefined) {
+    hand[best.handIdx] = upg;
+  }
+  return { ok: true, upgraded: upg };
+}
+
+/** 修为加购 3：秘境奇珍——花修为买下额外 1 件天材地宝（底线保留 1 点修为） */
+export function buyLootMysteryTreasure(): { ok: boolean; newlyForged: RecipeConfig[] } {
+  if (!pendingLoot || pendingLoot.boughtMysteryTreasure || !pendingLoot.mysteryTreasureId) {
+    return { ok: false, newlyForged: [] };
+  }
+  if (qi <= pendingLoot.mysteryTreasurePrice) return { ok: false, newlyForged: [] };
+  qi = Math.max(1, qi - pendingLoot.mysteryTreasurePrice);
+  pendingLoot.boughtMysteryTreasure = true;
+  const newlyForged = addTreasureAndCheckForge(pendingLoot.mysteryTreasureId);
+  return { ok: true, newlyForged };
+}
+
+/** 领完夺宝战利品后踏入下一关：解锁新环 + 生成下一关高一环对称魔修 */
+export function proceedToNextStageAfterLoot(rng: () => number = Math.random): StageRule {
+  if (pendingLoot && !pendingLoot.claimedFreeDaos) {
+    hand.push(...pendingLoot.freeDaos);
+    pendingLoot.claimedFreeDaos = true;
+  }
+  if (pendingLoot && !pendingLoot.claimedFreeTreasureId && pendingLoot.foeTreasureOptions.length > 0) {
+    addTreasureAndCheckForge(pendingLoot.foeTreasureOptions[0]);
+  }
+  stageIndex += 1;
+  const nr = currentRule();
+  board[nr.unlockedRings - 1].unlocked = true;
+  opponent = generateOpponent(stageIndex, nr.unlockedRings, rng);
+  pendingLoot = null;
+  pendingRelicChoices = [];
+  lastClearOverkill = false;
+  rewardRerollsLeft = 1;
+  runStatus = 'PLAYING';
+  return nr;
 }

@@ -83,6 +83,22 @@ export interface GameState {
 // 先天灵宝、天劫、天赋与功德类型定义
 // ============================================================
 
+
+export interface TreasureModifiers {
+  initialBaseQiBonus?: number;
+  initialMultBonus?: number;
+  releaseFactorBonus?: number;
+  swordFactorBonus?: number;
+  burstFactorBonus?: number;
+  critChanceBonus?: number;
+  critFactorBonus?: number;
+  jumpChanceBonus?: number;
+  jumpMultBonus?: number;
+  extraSplitChanceBonus?: number;
+  drainRatioBonus?: number;
+  flatPowerMult?: number;
+}
+
 export interface RelicModifiers {
   ttlBonus?: number;               // 初始最大 TTL 增量 (如混沌青莲 +2)
   initialQiPerTurnBonus?: number;  // 每关运转前获得真气补助

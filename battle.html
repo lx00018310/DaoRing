@@ -20,20 +20,23 @@
             <span id="core-badge" class="core-badge">炼气初开</span>
           </div>
           <div class="qi-row">
-            <span class="qi-lab">真气</span>
+            <span class="qi-lab">我方修为</span>
             <div class="bar"><i id="qi-fill"></i></div>
-            <b id="qi-txt">100/100</b>
-            <span class="cost-chip" id="cost-txt">耗气 12</span>
+            <b id="qi-txt">100</b>
+            <span class="cost-chip" id="cost-txt">运阵耗 6</span>
           </div>
           <div class="cult-row">
-            <span class="cult-lab">本世总修为</span>
-            <b id="cult-val" class="cult-val">0</b>
+            <span class="cult-lab">天材地宝</span>
+            <div id="treasures-bar" class="treasures-bar"></div>
+            <b id="cult-val" class="cult-val" style="display:none">0</b>
             <div id="relics-bar" class="relics-bar"></div>
           </div>
           <div class="tool-row">
             <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
             <button type="button" class="cam-btn" id="btn-autofill" title="将手牌按增幅→传导→释放顺序一键布入新环空位">⚡ 速布新环</button>
             <button type="button" class="cam-btn" id="btn-fuse" disabled>✦ 三合一生阶</button>
+            <button type="button" class="cam-btn gold-btn" id="btn-spy" title="神识窥探魔修的阵盘与天材地宝">👁 窥探魔修</button>
+            <button type="button" class="cam-btn" id="btn-flee" title="消耗少量修为遁走并重新搜寻本关魔修">💨 遁走换敌</button>
             <select id="jump-stage" class="stage-select" title="快速切关测试各境界核心">
               <option value="0">跳关预览：1关 炼气 (1环)</option>
               <option value="1">2关 筑基 (2环)</option>
@@ -56,15 +59,19 @@
         <div class="panel score-panel">
           <div class="foe-head">
             <span id="foe-name">血魂宗 · 外门弟子</span>
-            <span class="th-pill" id="th-txt">破障 55</span>
+            <span class="th-pill" id="th-txt">魔修修为 55</span>
           </div>
           <div class="bar red"><i id="foe-fill"></i></div>
+          <div class="foe-tr-row">
+            <span class="foe-ring-pill" id="foe-ring-badge">领先 1 环 · 2 环</span>
+            <div id="foe-treasures-bar" class="treasures-bar"></div>
+          </div>
           <div class="score-row">
             <span class="pill">基础气 <b id="calc-base">10</b></span>
             <span class="pill gold">倍率 <b id="calc-mult">×1.00</b></span>
             <span id="total-qi">0</span>
           </div>
-          <div class="sub-tip" id="window-tip">当前 1 环（9 个道韵位）· 通关 12 关即成仙</div>
+          <div class="sub-tip" id="window-tip">当前 1 环（9 位）· 对波胜出吸纳魔修 35% 修为</div>
         </div>
       </div>
 

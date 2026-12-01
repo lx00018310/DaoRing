@@ -7,6 +7,7 @@ import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
 import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, type BufferedAttack, type Pt } from './state';
+import type { ClashResult } from './opponent';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 
@@ -341,8 +342,26 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
 
 
 /** 漫画高潮结束后，将本回合暂存的所有主动技能一次性多发齐射向魔修 */
-export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: number): void {
-  if (attacks.length === 0) return;
+export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: number, clash?: ClashResult): void {
+  const foeWon = clash?.winner === 'foe';
+  // 魔修同步向中央/主角发射魔气对波雷柱
+  if (clash && clash.foePower > 0) {
+    const clashX = foeWon ? 440 : (RING_CX + FOE_POS.x) * 0.5;
+    const clashY = foeWon ? 680 : (RING_CY + FOE_POS.y) * 0.5 - 40;
+    const foeBolts = foeWon ? 4 : 2;
+    for (let i = 0; i < foeBolts; i++) {
+      bolts.push(makeBolt(FOE_POS.x + (i - 1) * 24, FOE_POS.y, clashX + (Math.random() - 0.5) * 40, clashY + (Math.random() - 0.5) * 30, '255,74,88'));
+    }
+    ripples.push({ x: clashX, y: clashY, r: 16, maxR: 155, life: 0.48, max: 0.48, rgb: '255,78,88' });
+  }
+  if (attacks.length === 0) {
+    if (clash && foeWon && clash.playerLoss > 0) {
+      sfx.thunder();
+      shake = 18;
+      callouts.push({ x: 460, y: 610, vy: 52, text: `对波受创 -${formatQi(clash.playerLoss)} 修为`, color: '#ff7060', size: 34, style: 'burst', life: 1.25, max: 1.25 });
+    }
+    return;
+  }
   const rt = resolveReleaseTier(attacks.length);
   heroCastGlow = 1.0;
   heroCastTier = rt.tier;
@@ -417,10 +436,22 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
   if (hasBurst) sfx.thunder();
   if (attacks.length >= 2) sfx.win();
 
-  ripples.push({ x: FOE_POS.x, y: FOE_POS.y, r: 18, maxR: 210, life: 0.52, max: 0.52, rgb: '255,226,126' });
-  const label = attacks.length >= 2 ? `万法齐发 ×${attacks.length}` : attacks[0].kind === 'sword' ? '万剑归宗!' : '极境灵爆!';
-  callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 86, vy: 58, text: label, color: '#ffe694', size: 42, style: 'burst', life: 1.25, max: 1.25 });
-  callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 36, vy: 46, text: `+${formatQi(totalQi)}`, color: '#ffffff', size: 36, style: 'num', life: 1.25, max: 1.25 });
+  ripples.push({ x: FOE_POS.x, y: FOE_POS.y, r: 18, maxR: 210, life: 0.52, max: 0.52, rgb: foeWon ? '255,88,76' : '255,226,126' });
+  if (clash) {
+    if (clash.winner === 'player') {
+      callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 90, vy: 58, text: `破魔吸修 -${formatQi(clash.foeLoss)}`, color: '#ffe694', size: 40, style: 'burst', life: 1.3, max: 1.3 });
+      if (clash.playerGain > 0) {
+        callouts.push({ x: 430, y: 615, vy: 52, text: `+${formatQi(clash.playerGain)} 修为`, color: '#84ffe8', size: 34, style: 'sword', life: 1.3, max: 1.3 });
+      }
+    } else {
+      callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 86, vy: 48, text: `魔威压制 (${formatQi(clash.foePower)})`, color: '#ff8a78', size: 34, style: 'burst', life: 1.25, max: 1.25 });
+      callouts.push({ x: 440, y: 615, vy: 52, text: `-${formatQi(clash.playerLoss)} 修为`, color: '#ff6454', size: 38, style: 'burst', life: 1.3, max: 1.3 });
+    }
+  } else {
+    const label = attacks.length >= 2 ? `万法齐发 ×${attacks.length}` : attacks[0].kind === 'sword' ? '万剑归宗!' : '极境灵爆!';
+    callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 86, vy: 58, text: label, color: '#ffe694', size: 42, style: 'burst', life: 1.25, max: 1.25 });
+    callouts.push({ x: FOE_POS.x, y: FOE_POS.y - 36, vy: 46, text: `+${formatQi(totalQi)}`, color: '#ffffff', size: 36, style: 'num', life: 1.25, max: 1.25 });
+  }
 }
 
 export function updateVisuals(dt: number): void {
@@ -1228,6 +1259,27 @@ export function render(): void {
     else if (rule.foeHue) c.filter = `hue-rotate(${rule.foeHue}deg)`;
     c.drawImage(foeImg, FOE_POS.x - fw / 2 + foeHit * 16, FOE_POS.y - fh * 0.56 + Math.sin(time * 2) * 4, fw, fh);
     c.restore();
+
+    // 对称魔修同步蓄势魔环（ORBIT 期实时飙升魔威，同屏竞速对峙）
+    if (st.playback && (st.playback.phase === 'ORBIT' || st.playback.phase === 'CLIMAX')) {
+      c.save();
+      const pulse = 1 + Math.sin(time * 8) * 0.08;
+      c.translate(FOE_POS.x, FOE_POS.y + 10);
+      c.strokeStyle = 'rgba(255, 86, 78, 0.85)';
+      c.lineWidth = 3;
+      c.setLineDash([12, 8]);
+      c.beginPath();
+      c.ellipse(0, 0, 96 * pulse, 34 * pulse, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.setLineDash([]);
+      c.font = '700 18px "Ma Shan Zheng", "Noto Serif SC", serif';
+      c.fillStyle = '#ffaba0';
+      c.textAlign = 'center';
+      c.shadowColor = 'rgba(0,0,0,0.95)';
+      c.shadowBlur = 10;
+      c.fillText(`魔威蓄势 ${formatQi(st.playback.foeShownPower)}`, 0, -96);
+      c.restore();
+    }
   }
 
   // 法阵从主角身前升起/展开动效（仅运转瞬间播放 0.38s）

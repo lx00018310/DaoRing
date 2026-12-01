@@ -22,6 +22,7 @@ import type {
   RingTrack,
   SimulationLogEntry,
   SimulationResult,
+  TreasureModifiers,
   TribulationConfig,
 } from './types';
 
@@ -32,6 +33,8 @@ export interface SimulationOptions {
   tribulation?: TribulationConfig | null;
   /** 周天全环模式：每环必走完一周天，回到起点若有上一环自动升维，释放道韵不中断传导 */
   fullCycleMode?: boolean;
+  /** 天材地宝与双层组合汇总加成（玩家与对称魔修共享） */
+  treasureMods?: TreasureModifiers;
 }
 
 /** 汇总所装配灵宝的加成系数 */
@@ -100,6 +103,7 @@ export function simulateBoardTick(
   let tick = 0;
 
   const relicMods = aggregateRelicModifiers(options.relics);
+  const tMods: TreasureModifiers = options.treasureMods ?? {};
   const trib = options.tribulation;
 
   const log = (
@@ -122,6 +126,8 @@ export function simulateBoardTick(
   const fullCycle = !!options.fullCycleMode;
   const unlockedRings = board.filter((r) => r.unlocked).length;
   const initPulse = makeInitialPulse(relicMods, trib);
+  if (tMods.initialBaseQiBonus) initPulse.baseQi += tMods.initialBaseQiBonus;
+  if (tMods.initialMultBonus) initPulse.multiplier += tMods.initialMultBonus;
   if (fullCycle) {
     initPulse.ttl = Math.max(initPulse.ttl, unlockedRings * 18 + 32);
   }
@@ -164,7 +170,11 @@ export function simulateBoardTick(
         // ---- 释放类 ----
         case 'RELEASE_BURST':
         case 'RELEASE_SWORD': {
-          let factor = (params.releaseFactor ?? 1) + (relicMods.releaseFactorBonus ?? 0);
+          let factor =
+            (params.releaseFactor ?? 1) +
+            (relicMods.releaseFactorBonus ?? 0) +
+            (tMods.releaseFactorBonus ?? 0) +
+            (cfg.effect === 'RELEASE_SWORD' ? (tMods.swordFactorBonus ?? 0) : (tMods.burstFactorBonus ?? 0));
           if (cfg.effect === 'RELEASE_SWORD') {
             const effTtl = fullCycle ? Math.min(pulse.ttl, BOARD.initialTtl + (relicMods.ttlBonus ?? 0)) : pulse.ttl;
             factor *= 1 + (params.ttlBonusFactor ?? 0) * effTtl;
@@ -180,8 +190,8 @@ export function simulateBoardTick(
           if (trib?.modifiers.releaseMultiplierBonus) {
             factor *= 1 + trib.modifiers.releaseMultiplierBonus;
           }
-          // 同环纯色共鸣加成
-          factor *= resonanceFactor;
+          // 同环纯色共鸣与天材地宝总威压倍率
+          factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
 
           const qi = Math.floor(pulse.baseQi * pulse.multiplier * factor);
           turnQiGenerated += qi;
@@ -209,8 +219,8 @@ export function simulateBoardTick(
           const multAdd = (params.multiplierAdd ?? 0) * resonanceFactor;
           pulse.multiplier += multAdd;
 
-          const critChance = (params.critChance ?? 0) + (relicMods.critChanceBonus ?? 0);
-          const critFactor = (params.critFactor ?? 1) + (relicMods.critFactorBonus ?? 0);
+          const critChance = Math.min(0.95, (params.critChance ?? 0) + (relicMods.critChanceBonus ?? 0) + (tMods.critChanceBonus ?? 0));
+          const critFactor = (params.critFactor ?? 1) + (relicMods.critFactorBonus ?? 0) + (tMods.critFactorBonus ?? 0);
 
           let detail = `${node.name}${ringResonance.isMono ? '【共鸣】' : ''} · 倍率+${multAdd.toFixed(2)}→${pulse.multiplier.toFixed(2)}`;
           const isCrit = rng() < critChance;
@@ -237,8 +247,8 @@ export function simulateBoardTick(
         // ---- 传导类 ----
         case 'FORCE_JUMP': {
           pulse.baseQi += params.baseQiBonus ?? 0;
-          const jumpChance = params.jumpChance ?? 1;
-          const jumpMult = params.jumpMultFactor ?? 1;
+          const jumpChance = Math.min(0.95, (params.jumpChance ?? 1) + (tMods.jumpChanceBonus ?? 0));
+          const jumpMult = (params.jumpMultFactor ?? 1) + (tMods.jumpMultBonus ?? 0);
           const canJump = pulse.ringIdx + 1 < unlockedRings;
           if (canJump && rng() < jumpChance) {
             const nextRing = board[pulse.ringIdx + 1];
@@ -315,7 +325,7 @@ export function simulateBoardTick(
         }
         case 'CHAIN_SPLIT': {
           const guaranteed = params.guaranteedSplits ?? 0;
-          const extra = rng() < (params.extraSplitChance ?? 0) ? 1 : 0;
+          const extra = rng() < Math.min(0.95, (params.extraSplitChance ?? 0) + (tMods.extraSplitChanceBonus ?? 0)) ? 1 : 0;
           const splitCount = guaranteed + extra;
           let spawned = 0;
           const spawnedIds: string[] = [];
