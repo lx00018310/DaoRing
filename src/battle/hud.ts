@@ -213,8 +213,10 @@ export function openRewardModal(): void {
     btn.type = 'button';
     btn.className = 'rew-card upgrade-card';
     const tierBadge = opt.fromLevel === 0
-      ? `新获 ${ROMAN[opt.toLevel]}阶`
-      : `${ROMAN[opt.fromLevel]}阶 → ${ROMAN[opt.toLevel]}阶`;
+      ? `新获 ${ROMAN[opt.toLevel]}阶 · 入手 +1`
+      : opt.fromLevel >= 5
+        ? `满阶 ${ROMAN[5]}阶 · 入手 +1`
+        : `${ROMAN[opt.fromLevel]}阶 → ${ROMAN[opt.toLevel]}阶 · 入手 +1`;
     btn.innerHTML = `
       <div class="upg-head">
         <span class="upg-icon">${artifactSvg(opt.configId)}</span>
@@ -265,7 +267,7 @@ export function openRewardModal(): void {
     $<HTMLSelectElement>('jump-stage').value = String(nr.stageIndex);
     updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
     renderHand();
-    toast(nr.condenseNotice ?? `道韵已升阶，解锁第 ${nr.stageNumber} 环！`, 3000);
+    toast(nr.condenseNotice ?? `道韵已升阶并获 2 枚新道韵入囊，解锁第 ${nr.stageNumber} 环！`, 3000);
   });
 
   modalEl.hidden = false;

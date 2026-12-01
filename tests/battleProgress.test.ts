@@ -7,6 +7,7 @@ import {
   getBattleState,
   rollBreakthroughRelics,
   settleCurrentRunKarma,
+  advanceStageAfterUpgrades,
   startNewRunState,
   startZhouTianPlayback,
   tickPlayback,
@@ -89,5 +90,22 @@ describe('Phase 1 — 数值膨胀、连携账本与功德天赋灵宝接入', (
     expect(loadKarmaProfile().totalKarma).toBe(res.karmaGained);
     expect(loadKarmaProfile().victories).toBe(1);
     saveKarmaProfile(createDefaultKarmaProfile());
+  });
+});
+
+describe('过关道韵升阶并发放新道韵', () => {
+  it('选择 1 功能 + 1 攻击后，原有道韵升阶且手牌必新增 2 枚升阶后的道韵', () => {
+    startNewRunState(() => 0.1);
+    const beforeHand = getBattleState().hand.length;
+    advanceStageAfterUpgrades('dao_gather', 'dao_sword');
+    const st = getBattleState();
+    expect(st.stageIndex).toBe(1);
+    expect(st.hand.length).toBe(beforeHand + 2);
+    const gathers = st.hand.filter((c) => c.configId === 'dao_gather');
+    const swords = st.hand.filter((c) => c.configId === 'dao_sword');
+    expect(gathers.length).toBeGreaterThanOrEqual(2);
+    expect(gathers.every((c) => c.level === 2)).toBe(true);
+    expect(swords.length).toBeGreaterThanOrEqual(2);
+    expect(swords.every((c) => c.level === 2)).toBe(true);
   });
 });

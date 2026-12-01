@@ -635,10 +635,24 @@ function findLowestOwned(configId: string): { loc: 'board' | 'hand'; level: numb
   return best;
 }
 
+function hasMaxOwned(configId: string): boolean {
+  const rule = currentRule();
+  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      const n = board[r].slots[s];
+      if (n && n.configId === configId && n.level >= 5) return true;
+    }
+  }
+  return hand.some((c) => c.configId === configId && c.level >= 5);
+}
+
 function buildUpgradeOption(configId: string): DaoUpgradeOption {
   const found = findLowestOwned(configId);
-  const fromLevel = found ? found.level : 0;
-  const toLevel = Math.min(5, fromLevel + 1);
+  const nextRule = getStageRule(Math.min(TOTAL_STAGES - 1, stageIndex + 1));
+  const baseNewLv = Math.min(5, 1 + Math.floor(nextRule.realmIndex * 0.75));
+  const maxed = !found && hasMaxOwned(configId);
+  const fromLevel = found ? found.level : maxed ? 5 : 0;
+  const toLevel = found ? Math.min(5, found.level + 1) : maxed ? 5 : baseNewLv;
   const preview = createDao(configId, toLevel, 'preview');
   return {
     configId,
@@ -647,7 +661,7 @@ function buildUpgradeOption(configId: string): DaoUpgradeOption {
     fromLevel,
     toLevel,
     description: preview.description,
-    ownedLocation: found ? found.loc : 'new',
+    ownedLocation: found ? found.loc : maxed ? 'board' : 'new',
   };
 }
 
@@ -661,7 +675,7 @@ export function getStageUpgradeChoices(rng: () => number = Math.random): {
     const j = Math.floor(rng() * (i + 1));
     [funcPool[i], funcPool[j]] = [funcPool[j], funcPool[i]];
   }
-  // 优先展示已拥有的功能道韵，方便直接原地升阶
+  // 优先展示已拥有的功能道韵，方便直接原地升阶并补充手牌
   funcPool.sort((a, b) => Number(!!findLowestOwned(b)) - Number(!!findLowestOwned(a)));
   return {
     functional: funcPool.slice(0, 3).map(buildUpgradeOption),
@@ -669,22 +683,23 @@ export function getStageUpgradeChoices(rng: () => number = Math.random): {
   };
 }
 
-/** 应用单枚道韵升阶：若阵上/手牌已有则直接升 1 阶；否则新获 1 阶收入手牌 */
+/** 应用单枚道韵奖励：若阵上/手牌已有未满阶则原地升 1 阶，同时必向手牌发放 1 枚升阶后的新道韵供布入新环 */
 export function applyDaoUpgrade(configId: string): DaoRhyme {
   const found = findLowestOwned(configId);
+  const nextRule = getStageRule(Math.min(TOTAL_STAGES - 1, stageIndex + 1));
+  const baseNewLv = Math.min(5, 1 + Math.floor(nextRule.realmIndex * 0.75));
+  const maxed = !found && hasMaxOwned(configId);
+  const toLevel = found ? Math.min(5, found.level + 1) : maxed ? 5 : baseNewLv;
+
   if (found && found.loc === 'board' && found.ring !== undefined && found.slot !== undefined) {
-    const upgraded = createDao(configId, Math.min(5, found.level + 1), nextStageUid('upg'));
-    board[found.ring].slots[found.slot] = upgraded;
-    return upgraded;
+    board[found.ring].slots[found.slot] = createDao(configId, toLevel, nextStageUid('upg'));
+  } else if (found && found.loc === 'hand' && found.handIdx !== undefined) {
+    hand[found.handIdx] = createDao(configId, toLevel, nextStageUid('upg'));
   }
-  if (found && found.loc === 'hand' && found.handIdx !== undefined) {
-    const upgraded = createDao(configId, Math.min(5, found.level + 1), nextStageUid('upg'));
-    hand[found.handIdx] = upgraded;
-    return upgraded;
-  }
-  const fresh = createDao(configId, 1, nextStageUid('new'));
-  hand.push(fresh);
-  return fresh;
+
+  const granted = createDao(configId, toLevel, nextStageUid('loot'));
+  hand.push(granted);
+  return granted;
 }
 
 /** 完成过关 1功能+1攻击 升级后推进至下一关并解锁新环 */
