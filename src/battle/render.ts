@@ -6,15 +6,18 @@ import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVis
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
-import { currentRule, getBattleState, getSlotPaths, slotKey, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
+import { currentRule, getBattleState, getSlotPaths, isStackedBattle, slotKey, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
 import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult } from './opponent';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
+import { forecastRingItems, SUITS } from './stackedRings';
 
 import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
 export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W };
 
 const RUNES = '乾坤震巽坎离艮兑太虚周天剑气分光升维破妄归宗无极青竹雷劫'.split('');
+const STACK_RADIUS = 236;
+let stackOverlap = 0;
 
 type CalloutStyle = 'num' | 'split' | 'jump' | 'reverse' | 'crit' | 'sword' | 'burst';
 
@@ -190,6 +193,12 @@ export function slotAngle(slot: number): number {
 }
 
 export function ringPointAtAngle(ring: number, angle: number): Pt {
+  if (isStackedBattle()) {
+    return {
+      x: RING_CX + Math.cos(angle) * STACK_RADIUS,
+      y: stackedRingY(ring) + Math.sin(angle) * STACK_RADIUS * RING_RATIO,
+    };
+  }
   const rule = currentRule();
   if (ring < rule.lockedRings) {
     return { x: RING_CX, y: RING_CY - 8 };
@@ -201,6 +210,10 @@ export function ringPointAtAngle(ring: number, angle: number): Pt {
     x: RING_CX + Math.cos(angle) * r,
     y: RING_CY + Math.sin(angle) * r * RING_RATIO + hoverLift,
   };
+}
+
+function stackedRingY(ring: number): number {
+  return RING_CY + 12 - ring * 20 * (1 - stackOverlap);
 }
 
 export function slotPos(ring: number, slot: number): Pt {
@@ -280,8 +293,8 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
   const isLocked = beat.at.ring < rule.lockedRings;
   const p = slotPos(beat.at.ring, beat.at.slot);
 
-  if (isLocked) corePulse = 1.0;
-  else nodeFlash.set(key, 1.0);
+  if (isLocked || /^(金丹|元婴|神念)·/.test(beat.effectName ?? '')) corePulse = 1.0;
+  if (!isLocked) nodeFlash.set(key, 1.0);
 
   if (beat.kind === 'expire') return;
 
@@ -318,7 +331,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     pushCallout({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
   } else if (beat.kind === 'release') {
     // 主动攻击技能触发时先「蓄势暂存」在阵中，待周天运转收官时一次性多发齐射
-    const isSword = (beat.releaseName ?? '').includes('剑');
+    const isSword = beat.configId === 'dao_sword' || (beat.releaseName ?? '').includes('剑');
     const streak = bctx?.releaseStreak ?? 1;
     const rt = resolveReleaseTier(streak);
     heroCastGlow = Math.max(heroCastGlow, 0.55);
@@ -333,7 +346,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
       x: p.x,
       y: p.y - 52,
       vy: 56,
-      text: isSword ? `蓄剑 #${streak}` : `蓄雷 #${streak}`,
+      text: beat.effectName && !beat.effectName.includes('纹·') ? beat.effectName : isSword ? `蓄剑 #${streak}` : `蓄雷 #${streak}`,
       color: isSword ? '#84ffe8' : '#ffb074',
       size: 28,
       style: isSword ? 'sword' : 'burst',
@@ -578,6 +591,8 @@ export function fireFoeSalvo(foeSim: OpponentTurnSim, strike: FoeStrikeResult): 
 }
 
 export function updateVisuals(dt: number): void {
+  const target = getBattleState().playback?.slotSources ? 1 : 0;
+  stackOverlap += (target - stackOverlap) * Math.min(1, dt * 13);
   time += dt;
   if (foeHit > 0) foeHit = Math.max(0, foeHit - dt * 3.8);
   if (shake > 0) shake = Math.max(0, shake - dt * 36);
@@ -697,12 +712,22 @@ function drawCondensedCore(c: CanvasRenderingContext2D): void {
   c.textBaseline = 'alphabetic';
   c.font = '700 11px "Noto Serif SC", serif';
   c.fillStyle = '#ffe8a8';
-  c.fillText(`已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
+  c.fillText(getBattleState().stacked ? '当前内核' : `已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
   c.restore();
 }
 
 function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
   const rule = currentRule();
+  const st = getBattleState();
+  if (st.stacked) {
+    const active = st.playback ? 0 : st.stacked.layer;
+    for (let ring = 0; ring < st.board.length; ring++) {
+      if (ring === active) continue;
+      if (stackOverlap < 0.98) drawStackedRing(c, ring, 0.2 * (1 - stackOverlap), false);
+    }
+    drawStackedRing(c, active, 1, true);
+    return;
+  }
   const visibleCount = rule.activeRingCount;
   const maxR = visibleRingRadius(visibleCount - 1) + 34;
 
@@ -763,6 +788,30 @@ function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
 
 
     c.restore();
+  }
+  c.restore();
+}
+
+function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: number, focused: boolean): void {
+  c.save();
+  c.globalAlpha = opacity;
+  for (const [radius, stroke, width] of [
+    [STACK_RADIUS, '#b6e4d5', 1.9],
+    [STACK_RADIUS + 10, '#507e78', 1.0],
+    [STACK_RADIUS - 11, '#426569', 1.0],
+  ] as const) {
+    c.strokeStyle = stroke;
+    c.lineWidth = width;
+    c.beginPath();
+    c.ellipse(RING_CX, stackedRingY(ring), radius, radius * RING_RATIO, 0, 0, Math.PI * 2);
+    c.stroke();
+  }
+  if (focused) {
+    c.fillStyle = '#afc1a9';
+    for (let i = 0; i < 54; i++) {
+      const a = (i / 54) * Math.PI * 2;
+      c.fillRect(RING_CX + Math.cos(a) * (STACK_RADIUS + 16), stackedRingY(ring) + Math.sin(a) * (STACK_RADIUS + 17) * RING_RATIO, 1.4, 1.4);
+    }
   }
   c.restore();
 }
@@ -828,7 +877,7 @@ function drawPreviewPaths(c: CanvasRenderingContext2D): void {
   c.restore();
 }
 
-function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null): void {
+function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null, match?: 'source' | 'fire'): void {
   const st = getBattleState();
   const p = slotPos(ring, slot);
   const key = slotKey(ring, slot);
@@ -837,6 +886,21 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
 
   c.save();
   c.translate(p.x, p.y);
+  if (st.stacked) {
+    c.save();
+    c.fillStyle = '#c9e1d6';
+    c.font = '700 12px "Noto Serif SC", serif';
+    c.textAlign = 'center';
+    c.fillText(String(slot + 1), 0, 29);
+    if (match) {
+      c.strokeStyle = match === 'fire' ? '#ffd782' : '#94efc9';
+      c.lineWidth = match === 'fire' ? 3 : 1.5;
+      c.beginPath();
+      c.ellipse(0, -23, 27, 26, 0, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.restore();
+  }
 
   if (!node) {
     const spark = emptyConduitSpark.get(key) ?? 0;
@@ -1037,6 +1101,21 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
   c.font = '700 11px "Noto Serif SC", serif';
   c.fillStyle = dimmed ? '#7e9698' : hex;
   c.fillText(`${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
+  if (node.suit) {
+    const suit = SUITS[node.suit];
+    c.beginPath();
+    c.arc(20, -40, 11, 0, Math.PI * 2);
+    c.fillStyle = '#15232a';
+    c.fill();
+    c.strokeStyle = suit.color;
+    c.lineWidth = 1;
+    c.stroke();
+    c.fillStyle = suit.color;
+    c.font = '700 15px "Segoe UI Symbol", serif';
+    c.textBaseline = 'middle';
+    c.fillText(suit.mark, 20, -39);
+    c.textBaseline = 'alphabetic';
+  }
   if (st.playback) {
     const sc = st.playback.slotCombo.get(key);
     if (sc && sc.count >= 2 && st.playback.clock - sc.lastClock < 3.25) {
@@ -1442,7 +1521,7 @@ export function render(): void {
   }
   drawFloatingStarRings(c);
   drawCondensedCore(c);
-  drawPreviewPaths(c);
+  if (!st.stacked) drawPreviewPaths(c);
 
   for (const bm of beams) {
     const a = Math.max(0, bm.life / bm.max);
@@ -1456,13 +1535,28 @@ export function render(): void {
   }
 
   const nodes: { r: number; s: number; y: number; node: DaoRhyme | null }[] = [];
-  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+  if (st.stacked) {
+    const match = !st.playback && st.stacked.inspectedItem
+      ? forecastRingItems(st.board, [st.stacked.inspectedItem])[0] : null;
+    const fire = match?.visits.at(-1);
     for (let s = 0; s < SLOTS_PER_RING; s++) {
-      nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });
+      const source = st.playback?.slotSources?.get(s) ?? st.board.findIndex(r => !!r.slots[s]);
+      const r = st.playback ? 0 : st.stacked.layer;
+      nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[st.playback ? Math.max(0, source) : r].slots[s] });
     }
+    nodes.sort((a, b) => a.y - b.y);
+    for (const n of nodes) {
+      const highlight = fire?.ring === n.r && fire.slot === n.s ? 'fire'
+        : match?.visits.some(v => v.ring === n.r && v.slot === n.s) ? 'source' : undefined;
+      drawStarNode(c, n.r, n.s, n.node, highlight);
+    }
+  } else {
+    for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+      for (let s = 0; s < SLOTS_PER_RING; s++) nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });
+    }
+    nodes.sort((a, b) => a.y - b.y);
+    for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
   }
-  nodes.sort((a, b) => a.y - b.y);
-  for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
   c.restore();
 
   drawActivePulses(c);

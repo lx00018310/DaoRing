@@ -9,6 +9,7 @@ import { getHeroArtStyle } from './heroArts';
 import { artifactSvg } from './render';
 import { sfx } from './sfx';
 import {
+  advanceStackedAfterReward,
   buyExtraLootTreasure,
   buyLootCharmUpgrade,
   buyLootMysteryTreasure,
@@ -23,6 +24,8 @@ import {
   type BufferedAttack,
   type RunHighlights,
 } from './state';
+import { coreDescription, getRingItem, ringItemEffect, ringItemTrigger, stackedInitialPower, SUITS } from './stackedRings';
+import { renderStackedControls, showStackedReward } from './stackedHud';
 import type { ClashResult, OpponentProfile, OpponentTurnSim } from './opponent';
 import {
   findCraftableRecipesForCandidate,
@@ -103,8 +106,9 @@ export function updateHud(base: number, mult: number, total: number): void {
   $('stage-title').textContent = `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
   const coreBadge = $('core-badge');
   coreBadge.textContent = rule.coreName
-    ? `${rule.coreName}已凝（锁 ${rule.lockedRings} 环）`
+    ? st.stacked ? `${rule.coreName} · ${rule.activeRingCount}环` : `${rule.coreName}已凝（锁 ${rule.lockedRings} 环）`
     : `${rule.realmName} · ${rule.activeRingCount} 环`;
+  coreBadge.title = st.stacked ? coreDescription(rule.realmIndex) : '';
 
   // 唯一核心数值：我方修为（血条 + 货币）
   const cultPct = Math.max(0, Math.min(100, (st.cultivation / Math.max(1, st.maxQi)) * 100));
@@ -138,6 +142,17 @@ export function updateHud(base: number, mult: number, total: number): void {
     chips.push(c);
   }
   trBar.replaceChildren(...chips);
+  $('cult-label').textContent = st.stacked ? '已装备' : '天材地宝';
+  if (st.stacked) {
+    for (const id of st.stacked.equipped) {
+      const item = getRingItem(id);
+      const chip = document.createElement('span');
+      chip.className = 'tr-chip';
+      chip.textContent = `${item.glyph} ${item.name}`;
+      chip.title = `${ringItemTrigger(item)} · ${ringItemEffect(item, st.stageIndex)}`;
+      trBar.append(chip);
+    }
+  }
 
   const relicBox = $('relics-bar');
   relicBox.replaceChildren(
@@ -175,21 +190,58 @@ ${t.description}`
       return chip;
     }),
   );
+  if (foe.stacked) {
+    for (const id of foe.stacked.items) {
+      const item = getRingItem(id);
+      const chip = document.createElement('span');
+      chip.className = 'tr-chip';
+      chip.textContent = `${item.glyph} ${item.name}`;
+      chip.title = ringItemTrigger(item);
+      chip.onclick = openSpyModal;
+      foeTrBar.append(chip);
+    }
+  }
 
   updateBattleScore(base, mult, total);
 
   const drainPct = Math.round(Math.min(60, (0.35 + (ev.modifiers.drainRatioBonus ?? 0)) * 100));
   const activeSlots = rule.activeRingCount * SLOTS_PER_RING;
   $('window-tip').textContent = `活跃 ${rule.activeRingCount} 环（${activeSlots} 位）· 先攻吸纳实际伤害的 ${drainPct}% · 魔修存活则反攻`;
+  const guardHud = $('stack-guard');
+  guardHud.hidden = !st.stacked;
+  if (st.stacked) {
+    $('window-tip').textContent = st.playback ? '诸环归一 · 九眼走完后齐射' : '滚轮或层签切环 · 先攻吸纳实际伤害的 35%';
+    guardHud.textContent = st.playback ? `本轮护盾 ${formatQi(st.playback.shownGuard ?? 0)}`
+      : (coreDescription(rule.realmIndex) || '山川星月只记花色 · 道具借阵发招');
+  }
 
   const locked = !!st.playback || st.runStatus !== 'PLAYING';
-  $<HTMLButtonElement>('btn-run').disabled = locked;
+  $<HTMLButtonElement>('btn-run').disabled = locked || !!st.stacked?.opening.length;
   $<HTMLButtonElement>('btn-fuse').disabled = locked || !findTripleFusion();
   $<HTMLButtonElement>('btn-autofill').disabled = locked || st.hand.length === 0;
+  $('btn-fuse').hidden = $('btn-autofill').hidden = !!st.stacked;
+  $('btn-ledger').hidden = !st.stacked;
+  $<HTMLButtonElement>('btn-ledger').disabled = locked || st.ledger.length === 0;
+  $<HTMLSelectElement>('jump-stage').disabled = locked;
   $<HTMLButtonElement>('btn-spy').disabled = locked;
   const fleeBtn = $<HTMLButtonElement>('btn-flee');
   fleeBtn.textContent = `💨 遁走(-${formatQi(st.fleeCost)}修为)`;
   fleeBtn.disabled = locked || st.cultivation <= st.fleeCost;
+}
+
+export function openStackedLedger(): void {
+  const st = getBattleState();
+  const modal = $('modal');
+  if (!st.stacked || st.playback || st.runStatus !== 'PLAYING' || !st.ledger.length || !modal.hidden) return;
+  modal.innerHTML = `<div class="modal-card">
+    <div class="modal-head-row"><h2>逐眼战报</h2><button class="cam-btn" id="close-ledger">返回阵盘</button></div>
+    <p>本轮齐射威压 ${formatQi(st.lastTurnSummary?.totalQi ?? 0)}</p>
+    <ol class="stack-ledger">${st.ledger.map(entry => `<li><span>${entry.label}</span><strong>${entry.delta}</strong></li>`).join('')}</ol>
+  </div>`;
+  const close = modal.querySelector<HTMLButtonElement>('#close-ledger')!;
+  close.onclick = () => { modal.hidden = true; $('btn-ledger').focus(); };
+  modal.hidden = false;
+  close.focus();
 }
 
 export function updateBattleScore(base: number, mult: number, total: number): void {
@@ -201,6 +253,16 @@ export function updateBattleScore(base: number, mult: number, total: number): vo
 export function renderHand(): void {
   const st = getBattleState();
   const handEl = $('hand');
+  $('stack-details').hidden = !st.stacked;
+  handEl.classList.toggle('stack-hand', !!st.stacked);
+  if (st.stacked) {
+    renderStackedControls(handEl, $('ring-controls'), $('ring-description'), toast, () => {
+      const power = stackedInitialPower(st.stageIndex);
+      updateHud(power.base, power.mult, 0);
+      renderHand();
+    });
+    return;
+  }
   if (st.hand.length === 0) {
     handEl.innerHTML = '<span style="font-size:13px;color:#9cc4c0;padding:0 12px;">手牌已空 · 可连续点击同一阵眼收回道韵，或直接运转周天</span>';
     updateHud(Number($('calc-base').textContent) || 10, 1.0, 0);
@@ -270,7 +332,7 @@ export function openSpyModal(): void {
       const slots = r.slots
         .map((n, idx) =>
           n
-            ? `<span class="spy-slot" style="color:${CATEGORY_HEX[n.category]};border-color:rgba(${CATEGORY_RGB[n.category]},0.5)">${idx + 1}.${shortName(n)}${ROMAN[n.level]}</span>`
+            ? `<span class="spy-slot" style="color:${n.suit ? SUITS[n.suit].color : CATEGORY_HEX[n.category]};border-color:rgba(${CATEGORY_RGB[n.category]},0.5)">${idx + 1}.${n.suit ? SUITS[n.suit].mark + ' ' : ''}${shortName(n)}${ROMAN[n.level]}</span>`
             : `<span class="spy-slot" style="opacity:0.36">${idx + 1}.空</span>`,
         )
         .join('');
@@ -292,9 +354,12 @@ export function openSpyModal(): void {
         魔修阵盘（共 <b>${foe.unlockedRings}</b> 环）· 当前修为 <b>${formatQi(foe.cultivation)}</b> · 预估单轮威压 <b>${formatQi(foe.estimatedPower)}</b>
       </div>
       ${forgedBanner}
-      <div class="loot-sec-title">一、魔修携带的天材地宝（斩杀后可直接掠夺）</div>
-      <div class="loot-grid">${trHtml}</div>
-      <div class="loot-sec-title">二、魔修阵盘实况（半随机瑕疵排布，可针对性优化己方动线反杀）</div>
+      <div class="loot-sec-title">${foe.stacked ? '魔修装备' : '魔修携带的天材地宝'}</div>
+      <div class="loot-grid">${foe.stacked ? foe.stacked.items.map(id => {
+        const item = getRingItem(id);
+        return `<div class="loot-card"><b>${item.glyph} ${item.name}</b><p>${ringItemTrigger(item)} · ${ringItemEffect(item, st.stageIndex)}</p></div>`;
+      }).join('') : trHtml}</div>
+      <div class="loot-sec-title">${foe.stacked ? '道韵阵盘 · 由低层到高层' : '魔修阵盘'}</div>
       <div class="spy-rings">${ringRows}</div>
     </div>
   `;
@@ -307,6 +372,25 @@ export function openSpyModal(): void {
 /** 战后一体化弹窗：上半区「免费杀人夺宝」（选 1 件魔修天材地宝 + 4~5 枚魔修道韵），下半区「修为坊市压血加购」（可选） */
 export function openRewardModal(): void {
   const modalEl = $('modal');
+  if (getBattleState().stacked) {
+    showStackedReward(modalEl, () => {
+      const next = advanceStackedAfterReward();
+      if (!next) return;
+      sfx.win();
+      modalEl.hidden = true;
+      $<HTMLSelectElement>('jump-stage').value = String(next.stageIndex);
+      const power = stackedInitialPower(next.stageIndex);
+      updateHud(power.base, power.mult, 0);
+      resetLiveAttackHud();
+      renderHand();
+      toast(next.condenseNotice ?? `进入第 ${next.stageNumber} 关 · ${next.stageTitle}`);
+      setHint(next.condenseNotice ?? '查阅现有道韵环，选择道具后继续斗法。');
+    }, () => {
+      const power = stackedInitialPower(getBattleState().stageIndex);
+      updateHud(power.base, power.mult, 0);
+    });
+    return;
+  }
 
   const announceForged = (recipes: RecipeConfig[]) => {
     if (recipes.length > 0) {
@@ -770,10 +854,12 @@ export function updateLiveAttackHud(
 }
 
 export function resetLiveAttackHud(): void {
+  const st = getBattleState();
+  const opening = st.stacked ? stackedInitialPower(st.stageIndex) : { base: BOARD.initialBaseQi, mult: BOARD.initialMultiplier };
   const box = $('live-atk-hud');
   box.className = 'live-atk-hud';
   $('live-atk-val').textContent = '0';
-  $('live-atk-formula').textContent = `气 ${BOARD.initialBaseQi} × ${BOARD.initialMultiplier.toFixed(2)}`;
+  $('live-atk-formula').textContent = `气 ${formatQi(opening.base)} × ${opening.mult.toFixed(2)}`;
   $('live-atk-sub').textContent = '待催动周天';
   $('live-atk-tags').innerHTML = '';
 }

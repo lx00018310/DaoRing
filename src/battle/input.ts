@@ -12,10 +12,12 @@ import {
   setCameraTarget,
   setHoveredSlot,
   setInspectedSlot,
+  setStackedLayer,
   type Pt,
 } from './state';
 import type { SlotRef } from './timeline';
 import { SLOTS_PER_RING, isRingLocked } from './twelveStages';
+import { describeStackedDao, SUITS } from './stackedRings';
 
 export interface InputCallbacks {
   onZoomLabel: (zoomIn: boolean) => void;
@@ -33,9 +35,12 @@ export function stageToWorld(sx: number, sy: number): Pt {
 
 export function hitTest(sx: number, sy: number): SlotRef | null {
   const rule = currentRule();
+  const stacked = getBattleState().stacked;
   const wp = stageToWorld(sx, sy);
   let best: { ref: SlotRef; dist: number } | null = null;
-  for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
+  const start = stacked?.layer ?? rule.lockedRings;
+  const end = stacked ? start + 1 : rule.unlockedRings;
+  for (let r = start; r < end; r++) {
     for (let s = 0; s < SLOTS_PER_RING; s++) {
       const p = slotPos(r, s);
       const d = Math.hypot(wp.x - p.x, wp.y - (p.y - 14));
@@ -55,6 +60,7 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
   let dragging = false;
   let dragMoved = false;
   let dragLastX = 0;
+  let lastLayerWheel = -Infinity;
 
   const toCanvas = (e: MouseEvent): Pt => {
     const rect = canvas.getBoundingClientRect();
@@ -93,7 +99,18 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
     'wheel',
     (e) => {
       e.preventDefault();
-      const cam = getBattleState().camera;
+      const state = getBattleState();
+      if (state.stacked) {
+        if (Math.abs(e.deltaY) < 1 || e.timeStamp - lastLayerWheel < 140) return;
+        const layer = state.stacked.layer - Math.sign(e.deltaY);
+        if (setStackedLayer(layer)) {
+          lastLayerWheel = e.timeStamp;
+          cb.onRenderHand();
+          cb.onHint(`正在查看第 ${layer + 1} 层 · 点击阵眼查看道韵。`);
+        }
+        return;
+      }
+      const cam = state.camera;
       const nextZoom = Math.max(1.0, Math.min(1.58, cam.targetZoom - e.deltaY * 0.0009));
       const nextPan = nextZoom <= 1.04 ? 0 : cam.targetPanX;
       const zoomedIn = nextZoom > 1.15;
@@ -110,6 +127,14 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
     const hit = hitTest(p.x, p.y);
     if (!hit) {
       setInspectedSlot(null);
+      return;
+    }
+    if (st.stacked) {
+      const rune = st.board[hit.ring].slots[hit.slot];
+      setInspectedSlot(hit);
+      cb.onHint(rune?.suit
+        ? `第 ${hit.ring + 1} 层 · ${hit.slot + 1}眼 · ${SUITS[rune.suit].mark} ${SUITS[rune.suit].name}纹·${rune.name} · ${describeStackedDao(rune, st.stageIndex, hit.ring)}`
+        : `第 ${hit.ring + 1} 层 · ${hit.slot + 1}眼 · 空眼顺传`);
       return;
     }
     if (isRingLocked(st.stageIndex, hit.ring)) {

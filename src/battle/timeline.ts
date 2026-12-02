@@ -65,6 +65,10 @@ export interface Beat {
   /** 仅 release：释放道韵名，用于区分万剑诀 / 灵爆术演出 */
   releaseName?: string;
   big?: boolean;
+  sourceRing?: number;
+  effectName?: string;
+  configId?: string;
+  guardDelta?: number;
 }
 
 export interface Timeline {
@@ -133,7 +137,13 @@ export function buildTimeline(
     const t = clocks.get(entry.pulseId) ?? 0;
     const power = powerOf(track);
     const beat = (kind: BeatKind, text: string, at: SlotRef = here, extra: Partial<Beat> = {}): void => {
-      beats.push({ t, seq: entry.seq, kind, pulseId: entry.pulseId, at, text, ...extra });
+      beats.push({
+        t: t + (entry.phaseOffset ?? 0), seq: entry.seq, kind, pulseId: entry.pulseId, at, text,
+        ...(entry.sourceRing === undefined ? {} : {
+          sourceRing: entry.sourceRing, effectName: entry.effectName, configId: entry.configId, guardDelta: entry.guardDelta,
+        }),
+        ...extra,
+      });
     };
 
     switch (entry.action) {
@@ -207,7 +217,7 @@ export function buildTimeline(
         let base = power.baseQi + (entry.baseQiDelta ?? 0);
         const mult = (power.multiplier + (entry.multiplierDelta ?? 0)) * (entry.critFactor ?? 1) + (entry.critMultiplierDelta ?? 0);
         base = Math.max(0, base);
-        setPower(track, t, base, mult);
+        setPower(track, t + (entry.phaseOffset ?? 0), base, mult);
         if (entry.isCrit) {
           const effect = entry.critMultiplierDelta !== undefined
             ? `+${entry.critMultiplierDelta.toFixed(2)}`
@@ -227,7 +237,7 @@ export function buildTimeline(
           : entry.ttlDelta !== undefined
             ? `连携 · 步数 +${entry.ttlDelta}`
             : `连携 · 倍率 +${entry.multiplierDelta ?? 0}`;
-        beat('synergy', text);
+        beat('synergy', entry.guardDelta !== undefined ? `护盾 +${entry.guardDelta}` : (entry.effectName ?? text));
         break;
       }
       case 'CRUISE_LUCKY':
@@ -237,9 +247,9 @@ export function buildTimeline(
         const qi = entry.qiDelta ?? 0;
         totalQi += qi;
         releaseCount += 1;
-        const releaseName = entry.detail.split('(')[0];
+        const releaseName = entry.effectName ?? entry.detail.split('(')[0];
         beat('release', `+${qi}`, here, { qi, releaseName });
-        track.end = { t, kind: 'release', at: here };
+        if (entry.sourceRing === undefined) track.end = { t, kind: 'release', at: here };
         break;
       }
       case 'EXPIRE':

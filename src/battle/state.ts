@@ -18,6 +18,7 @@ import {
 } from './treasures';
 import {
   generateOpponent,
+  generateStackedOpponent,
   resolveFoeStrike,
   resolvePlayerStrike,
   simulateOpponentTurn,
@@ -36,6 +37,10 @@ import {
   nextStageUid,
   type StageRule,
 } from './twelveStages';
+import {
+  activeRunRings, createRunRings, drawRingItems, equipmentLimit, simulateStackedRings,
+  stackedInitialPower, stackedStageRule,
+} from './stackedRings';
 
 export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 
@@ -102,6 +107,9 @@ export interface Playback {
   playerStrike: PlayerStrikeResult | null;
   foeStrike: FoeStrikeResult | null;
   drainRatioBonus: number;
+  guard?: number;
+  shownGuard?: number;
+  slotSources?: Map<number, number>;
 }
 
 export interface PathLink {
@@ -168,6 +176,24 @@ export interface BattleStateSnapshot {
   readonly inspectedSlot: SlotRef | null;
   readonly playback: Playback | null;
   readonly camera: Readonly<CameraState>;
+  readonly stacked: StackedFormation | null;
+}
+
+interface StackedReward {
+  choices: string[];
+  claimed: string | null;
+  washCost: number;
+  washed: boolean;
+}
+
+interface StackedFormation {
+  rings: RingTrack[];
+  layer: number;
+  owned: string[];
+  equipped: string[];
+  opening: string[];
+  inspectedItem: string | null;
+  reward: StackedReward | null;
 }
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -198,6 +224,7 @@ let selectedCardUid: string | null = null;
 let hoveredSlot: SlotRef | null = null;
 let inspectedSlot: SlotRef | null = null;
 let playback: Playback | null = null;
+let stacked: StackedFormation | null = null;
 
 const camera: CameraState = {
   zoom: 1.0,
@@ -214,7 +241,11 @@ function emptyStats(): RunStats {
 export const slotKey = (ring: number, slot: number): string => `${ring}:${slot}`;
 
 export function currentRule(): StageRule {
-  return getStageRule(stageIndex);
+  return stacked ? stackedStageRule(stageIndex) : getStageRule(stageIndex);
+}
+
+export function isStackedBattle(): boolean {
+  return stacked !== null;
 }
 
 export function getBattleState(): BattleStateSnapshot {
@@ -246,6 +277,7 @@ export function getBattleState(): BattleStateSnapshot {
     inspectedSlot,
     playback,
     camera,
+    stacked,
   };
 }
 
@@ -295,14 +327,114 @@ function resetRunProgress(preview: boolean): void {
   hoveredSlot = null;
   inspectedSlot = null;
   playback = null;
+  stacked = null;
 }
 
-export function startNewRunState(rng: () => number = Math.random): void {
+function createStackedFormation(rng: () => number, isPreview: boolean): void {
+  const rings = createRunRings(rng);
+  const rule = stackedStageRule(stageIndex);
+  const blessings = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
+  board = activeRunRings(rings, rule.realmIndex);
+  const owned: string[] = [];
+  if (isPreview) {
+    for (let slot = 0; slot < equipmentLimit(rule.realmIndex) - 1; slot++) {
+      owned.push(drawRingItems(board, owned, rng)[0]);
+    }
+  }
+  stacked = {
+    rings, layer: board.length - 1, owned, equipped: [...owned],
+    opening: drawRingItems(board, owned, rng, !isPreview, 3 + (isPreview ? 0 : blessings.initialHand)),
+    inspectedItem: null, reward: null,
+  };
+  hand = [];
+  treasures = [];
+  const startingReserve = isPreview ? Math.max(125, Math.round(rule.foePowerTarget * 0.8)) : 125;
+  qi = maxQi = startingReserve + blessings.initialQi;
+  opponent = generateStackedOpponent(stageIndex, rng);
+}
+
+export function setStackedLayer(layer: number): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING' || !Number.isInteger(layer) || !board[layer] || layer === stacked.layer) return false;
+  stacked.layer = layer;
+  inspectedSlot = hoveredSlot = null;
+  return true;
+}
+
+export function inspectStackedItem(id: string | null): void {
+  if (!stacked || playback || runStatus !== 'PLAYING') return;
+  if (id === null || stacked.owned.includes(id) || stacked.opening.includes(id)) stacked.inspectedItem = id;
+}
+
+export function toggleStackedItem(id: string): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.owned.includes(id)) return false;
+  if (stacked.equipped.includes(id)) {
+    stacked.equipped = stacked.equipped.filter(item => item !== id);
+    return true;
+  }
+  if (stacked.equipped.length >= equipmentLimit(currentRule().realmIndex)) return false;
+  stacked.equipped.push(id);
+  return true;
+}
+
+export function claimStackedItem(id: string): boolean {
+  if (!stacked || playback) return false;
+  if (runStatus === 'PLAYING' && stacked.opening.includes(id)) {
+    stacked.opening = [];
+  } else if (runStatus === 'REWARD' && stacked.reward && !stacked.reward.claimed && stacked.reward.choices.includes(id)) {
+    stacked.reward.claimed = id;
+  } else {
+    return false;
+  }
+  stacked.owned.push(id);
+  if (stacked.equipped.length < equipmentLimit(currentRule().realmIndex)) stacked.equipped.push(id);
+  stacked.inspectedItem = id;
+  return true;
+}
+
+export function stackedNextBoard(): readonly RingTrack[] {
+  return stacked ? activeRunRings(stacked.rings, stackedStageRule(stageIndex + 1).realmIndex) : board;
+}
+
+export function washStackedRing(ring: number, from: number, to: number): boolean {
+  if (runStatus !== 'REWARD' || !stacked?.reward || stacked.reward.washed || qi <= stacked.reward.washCost) return false;
+  const slots = stackedNextBoard()[ring]?.slots;
+  if (!slots || !Number.isInteger(from) || !Number.isInteger(to) || from === to) return false;
+  if (from < 0 || from >= SLOTS_PER_RING || to < 0 || to >= SLOTS_PER_RING || slots[from] === slots[to]) return false;
+  [slots[from], slots[to]] = [slots[to], slots[from]];
+  qi -= stacked.reward.washCost;
+  stacked.reward.washed = true;
+  return true;
+}
+
+export function advanceStackedAfterReward(rng: () => number = Math.random): StageRule | null {
+  if (!stacked?.reward?.claimed || runStatus !== 'REWARD' || stageIndex >= TOTAL_STAGES - 1) return null;
+  const priorRealm = currentRule().realmIndex;
+  stageIndex++;
+  const rule = currentRule();
+  board = activeRunRings(stacked.rings, rule.realmIndex);
+  if (priorRealm !== rule.realmIndex) stacked.layer = board.length - 1;
+  opponent = generateStackedOpponent(stageIndex, rng);
+  // 关间收束真气，保留坊市消耗与下一关的生存压力。
+  qi += Math.round(rule.foePowerTarget * 0.12);
+  maxQi = Math.max(maxQi, qi);
+  stacked.reward = null;
+  ledger = [];
+  lastTurnSummary = null;
+  hoveredSlot = inspectedSlot = null;
+  runStatus = 'PLAYING';
+  return rule;
+}
+
+export function startNewRunState(rng: () => number = Math.random, format: 'classic' | 'stacked' = 'classic'): void {
   const profile = loadKarmaProfile();
   const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
 
   resetRunProgress(false);
   stageIndex = 0;
+  if (format === 'stacked') {
+    createStackedFormation(rng, false);
+    return;
+  }
   maxQi = 100 + bonuses.initialQi;
   qi = maxQi;
   const openTr = ALL_TREASURE_IDS[Math.floor(rng() * ALL_TREASURE_IDS.length) % ALL_TREASURE_IDS.length];
@@ -317,11 +449,16 @@ export function startNewRunState(rng: () => number = Math.random): void {
   }
 }
 
-export function jumpToStageState(targetIdx: number): StageRule {
+export function jumpToStageState(targetIdx: number, rng: () => number = Math.random): StageRule {
   const profile = loadKarmaProfile();
   const bonuses = getAppliedTalentBonuses(profile.unlockedTalents);
+  const useStacked = !!stacked;
   resetRunProgress(true);
   stageIndex = Math.max(0, Math.min(TOTAL_STAGES - 1, targetIdx));
+  if (useStacked) {
+    createStackedFormation(rng, true);
+    return currentRule();
+  }
   const rule = currentRule();
   maxQi = Math.max(100 + rule.realmIndex * 90, Math.round(rule.foePowerTarget * 0.4)) + bonuses.initialQi;
   qi = maxQi;
@@ -390,6 +527,7 @@ export function applyTripleFusion(): DaoRhyme | null {
 }
 
 export function placeSelectedOnSlot(hit: SlotRef): { ok: boolean; card?: DaoRhyme; locked?: boolean } {
+  if (stacked) return { ok: false, locked: true };
   if (isRingLocked(stageIndex, hit.ring)) return { ok: false, locked: true };
   if (!selectedCardUid) return { ok: false };
   const idx = hand.findIndex((c) => c.uid === selectedCardUid);
@@ -405,6 +543,7 @@ export function placeSelectedOnSlot(hit: SlotRef): { ok: boolean; card?: DaoRhym
 }
 
 export function recallSlotToHand(hit: SlotRef): DaoRhyme | null {
+  if (stacked) return null;
   if (isRingLocked(stageIndex, hit.ring)) return null;
   const existing = board[hit.ring].slots[hit.slot];
   if (!existing) return null;
@@ -497,6 +636,13 @@ function recordLedgerEntry(beat: Beat): void {
   if (beat.kind === 'expire') return;
   const seq = ledger.length + 1;
   const tag = CIRCLED_NUMS[seq - 1] ?? `${seq}`;
+  if (beat.effectName && beat.sourceRing !== undefined) {
+    ledger.push({
+      seq, label: `${beat.sourceRing + 1}层 · ${beat.at.slot + 1}眼 · ${beat.effectName}`,
+      delta: beat.text, kind: beat.kind === 'release' ? 'release' : beat.text.includes('倍率') ? 'mult' : 'add',
+    });
+    return;
+  }
   const node = board[beat.at.ring]?.slots[beat.at.slot];
   const nodeName = node ? shortName(node) : '星位';
 
@@ -512,7 +658,7 @@ function recordLedgerEntry(beat: Beat): void {
 }
 
 export function startZhouTianPlayback(rng: () => number = Math.random): Playback | null {
-  if (playback || runStatus !== 'PLAYING') return null;
+  if (playback || runStatus !== 'PLAYING' || stacked?.opening.length) return null;
   const rule = currentRule();
   // 运转消耗少量修为（保底留 1 点修为进入对波，不因启动自身先暴毙）
   const turnSpend = Math.max(0, Math.min(rule.turnCost, qi - 1));
@@ -524,13 +670,15 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   lastTurnSummary = null;
 
   const playerEval = evaluateTreasures(treasures);
-  const sim = simulateBoardTick(board, rng, {
+  const layered = stacked && simulateStackedRings(board, stacked.equipped, stageIndex);
+  const sim = layered || simulateBoardTick(board, rng, {
     relics: [...relics],
     fullCycleMode: true,
     treasureMods: playerEval.modifiers,
   });
-  const initBase = BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
-  const initMult = BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
+  const starting = stacked ? stackedInitialPower(stageIndex) : null;
+  const initBase = starting?.base ?? BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
+  const initMult = starting?.mult ?? BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
   const timeline = buildTimeline(sim.logs, initBase, initMult);
 
   const foeSim = simulateOpponentTurn(opponent, rng);
@@ -571,6 +719,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     playerStrike: null,
     foeStrike: null,
     drainRatioBonus: playerEval.modifiers.drainRatioBonus ?? 0,
+    ...(layered && { guard: layered.guard, shownGuard: 0, slotSources: new Map<number, number>() }),
   };
   return playback;
 }
@@ -614,7 +763,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
     }
     const ringElapsed = Math.max(0, playback.clock - playback.ringStartClock);
     const ringProgress = Math.min(1, (ringElapsed % SLOTS_PER_RING) / Math.max(1, SLOTS_PER_RING - 1));
-    const speed = 2.6 + 10.9 * Math.pow(ringProgress, 1.8);
+    const speed = stacked ? 1.9 + 1.7 * ringProgress : 2.6 + 10.9 * Math.pow(ringProgress, 1.8);
     playback.currentSpeed = speed;
     playback.clock += dt * speed;
     const orbitFrac = Math.min(1, playback.clock / Math.max(1, tl.maxT + 0.4));
@@ -623,7 +772,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
     for (const track of tl.pulses) {
       for (const mv of track.moves) {
         if (Math.abs(playback.clock - (mv.t + 1)) < 0.22) {
-          if (mv.to.ring >= rule.lockedRings && !board[mv.to.ring].slots[mv.to.slot]) {
+          if (mv.to.ring >= rule.lockedRings && (stacked ? board.every(r => !r.slots[mv.to.slot]) : !board[mv.to.ring].slots[mv.to.slot])) {
             cb.onEmptyConduit(mv.to.ring, mv.to.slot);
           }
         }
@@ -632,10 +781,12 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
 
     while (playback.beatIdx < tl.beats.length && tl.beats[playback.beatIdx].t <= playback.clock) {
       const beat = tl.beats[playback.beatIdx];
+      if (beat.sourceRing !== undefined) playback.slotSources?.set(beat.at.slot, beat.sourceRing);
+      if (beat.guardDelta) playback.shownGuard = (playback.shownGuard ?? 0) + beat.guardDelta;
       const key = slotKey(beat.at.ring, beat.at.slot);
       playback.triggeredNodes.add(key);
-      const node = board[beat.at.ring]?.slots[beat.at.slot];
-      const configId = node?.configId ?? (beat.releaseName?.includes('剑') ? 'dao_sword' : 'dao_burst');
+      const node = board[beat.sourceRing ?? beat.at.ring]?.slots[beat.at.slot];
+      const configId = beat.configId ?? node?.configId ?? (beat.releaseName?.includes('剑') ? 'dao_sword' : 'dao_burst');
       const nextCount = (playback.triggerCounts.get(configId) ?? 0) + 1;
       playback.triggerCounts.set(configId, nextCount);
       const prevSlot = playback.slotCombo.get(key);
@@ -719,7 +870,9 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       playback.phase = 'PLAYER_SALVO';
       playback.phaseTimer = 0.62;
       playback.shownQi = tl.totalQi;
-      const strike = resolvePlayerStrike(tl.totalQi, opponent.cultivation, playback.drainRatioBonus);
+      const guarded = Math.min(opponent.stacked?.guard ?? 0, Math.floor(tl.totalQi * 0.35));
+      const strike = resolvePlayerStrike(tl.totalQi - guarded, opponent.cultivation, playback.drainRatioBonus);
+      strike.playerPower = tl.totalQi;
       playback.playerStrike = strike;
       opponent.cultivation = Math.max(0, opponent.cultivation - strike.foeLoss);
       qi += strike.playerGain;
@@ -749,6 +902,9 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       playback.phase = 'FOE_SALVO';
       playback.phaseTimer = 0.56;
       const fStrike = resolveFoeStrike(playback.foeSim.power, qi);
+      const guard = Math.min(playback.guard ?? 0, Math.floor(fStrike.playerLoss * 0.45));
+      fStrike.playerLoss -= guard;
+      fStrike.playerFallen = fStrike.playerLoss >= qi;
       playback.foeStrike = fStrike;
       qi = Math.max(0, qi - fStrike.playerLoss);
       cb.onFoeSalvoFire?.(playback.foeSim, fStrike);
@@ -788,7 +944,14 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           cb.onPlaybackComplete(finalQi, 'ASCENDED');
         } else {
           runStatus = 'REWARD';
-          pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
+          if (stacked) {
+            stacked.reward = {
+              choices: drawRingItems(stackedNextBoard(), stacked.owned, rng), claimed: null,
+              washCost: Math.max(24, Math.round(rule.foePowerTarget * 0.11)), washed: false,
+            };
+          } else {
+            pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
+          }
           cb.onPlaybackComplete(finalQi, 'REWARD');
         }
       } else if (qi <= 0) {
@@ -1212,7 +1375,7 @@ export function fleeAndRerollOpponent(rng: () => number = Math.random): { ok: bo
   }
   qi = Math.max(1, qi - cost);
   const rule = currentRule();
-  opponent = generateOpponent(stageIndex, rule.unlockedRings, rng);
+  opponent = stacked ? generateStackedOpponent(stageIndex, rng) : generateOpponent(stageIndex, rule.unlockedRings, rng);
   return { ok: true, cost, opponent };
 }
 

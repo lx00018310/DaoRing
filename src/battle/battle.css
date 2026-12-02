@@ -288,6 +288,85 @@ html, body {
   padding: 4px 2px;
 }
 
+#stack-details {
+  position: absolute;
+  bottom: 159px;
+  left: 50%;
+  width: max-content;
+  max-width: 1110px;
+  transform: translateX(-50%);
+  text-align: center;
+  z-index: 12;
+}
+
+#ring-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+#ring-controls button[aria-pressed="true"] {
+  color: #ffe8ac;
+  border-color: #d6b971;
+  background: #403922;
+}
+
+.suit-legend {
+  display: inline-flex;
+  gap: 10px;
+  padding: 3px 11px;
+  margin-left: 6px;
+  border-radius: 6px;
+  background: #0b1924e8;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#ring-description {
+  margin: 5px auto 0;
+  width: fit-content;
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: #0b1924e8;
+  color: #d1eee8;
+  font-size: 13px;
+}
+
+#stack-guard { color: #ffe0a0 }
+.stack-hand-title { min-width: 81px; text-align: center; color: #b9d8d2; font-size: 14px }
+.stack-item {
+  flex: 0 0 auto;
+  display: grid;
+  justify-items: center;
+  min-width: 85px;
+  padding: 3px 8px 5px;
+  border: 1px solid #446569;
+  border-radius: 8px;
+  background: #10242b;
+  color: #d4ede8;
+  cursor: pointer;
+}
+.stack-item i { font-size: 18px; font-style: normal; color: #e9c88f }
+.stack-item b { font-size: 13px; font-weight: 700 }
+.stack-item small { font-size: 11px; color: #a2c3bc }
+.stack-item.equipped { border-color: #b29d63; background: #29332f }
+.stack-item.dormant small { color: #cdb3a0 }
+.stack-item:disabled { opacity: .65; cursor: default }
+.stack-item:not(:disabled):hover, .stack-item:focus-visible { border-color: #f2db9b; outline: 1px solid #f2db9b }
+.stack-reward p { color: #bfd9d6; font-size: 14px }
+.stack-reward .loot-card p { font-size: 13px }
+.stack-reward .loot-card.picked { opacity: 1; border-color: #e5c980; background: #2f433d }
+.stack-match { color: #c7afa0; font-size: 12px; line-height: 1.5 }
+.stack-match.active { color: #91e9ca }
+.stack-wash { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap }
+.stack-wash label { display: grid; gap: 4px; color: #bad5cd; font-size: 12px }
+.stack-wash select { padding: 5px; color: #e2eee3; border: 1px solid #5b7e75; background: #132931; font: inherit }
+.stack-wash-msg { min-height: 20px; margin-top: 5px; color: #ebc18e; font-size: 12px }
+.stack-ledger { max-height: 420px; overflow: auto; padding-left: 34px; color: #a9d8cb }
+.stack-ledger li { padding: 5px 10px; border-bottom: 1px solid #294f50; font-size: 14px }
+.stack-ledger strong { margin-left: 18px; color: #ffe2a5 }
+
 .orb-card {
   position: relative;
   flex: 0 0 auto;

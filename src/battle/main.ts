@@ -17,6 +17,7 @@ import {
   updateComboCounter,
   openRewardModal,
   openSpyModal,
+  openStackedLedger,
   
   resetDisplayedCultivation,
   
@@ -34,6 +35,7 @@ import {
   initRenderer, render, sparkEmptyConduit, triggerFormationRise, updateVisuals,
 } from './render';
 import { sfx } from './sfx';
+import { stackedInitialPower } from './stackedRings';
 import {
   applyTripleFusion, fleeAndRerollOpponent, getBattleState, jumpToStageState, quickFillActiveRing, startNewRunState,
   startZhouTianPlayback, stepCamera, tickPlayback,
@@ -58,7 +60,7 @@ window.addEventListener('resize', fitStage);
 initRenderer(canvas);
 
 function startNewRun(): void {
-  startNewRunState();
+  startNewRunState(Math.random, 'stacked');
   clearVisualEffects();
   resetDisplayedCultivation();
   resetComboCounter();
@@ -70,10 +72,11 @@ function startNewRun(): void {
   renderHand();
   // 法阵升起开场动效：仅在本局棋盘首次出现时播放一次，不随每回合「周天」重放
   triggerFormationRise();
-  setHint('第 1 关·炼气开脉（1 环 9 位）：选下方道韵布阵，空位默认可传导，点「周天」破障！');
+  setHint('炼气开脉 · 点击阵眼查看道韵，从下方取得一件起手道具。');
 }
 
 function onRunClick(): void {
+  if (!$('modal').hidden) return;
   sfx.unlock();
   const pb = startZhouTianPlayback();
   if (!pb) return;
@@ -83,8 +86,8 @@ function onRunClick(): void {
   resetComboCounter();
   resetLiveAttackHud();
   hideMangaClimax();
-  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
-  setHint('周天流光运转中：主动技先蓄势暂存，收官瞬间漫画分镜全军齐射！');
+  updateHud(pb.baseQi, pb.mult, 0);
+  setHint('诸环归一 · 气束顺行，九眼触发的招式收束后齐射。');
   sfx.chime(2);
 }
 
@@ -96,6 +99,7 @@ bindCanvasInput(canvas, {
 });
 
 $('btn-run').addEventListener('click', onRunClick);
+$('btn-ledger').addEventListener('click', openStackedLedger);
 $('btn-spy').addEventListener('click', () => {
   if (getBattleState().playback) return;
   sfx.chime(2);
@@ -108,7 +112,8 @@ $('btn-flee').addEventListener('click', () => {
     return;
   }
   sfx.chime(1);
-  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+  const power = stackedInitialPower(getBattleState().stageIndex);
+  updateHud(power.base, power.mult, 0);
   toast(`已耗 ${res.cost} 修为遁走，前方遭遇新魔修「${res.opponent.name}」！`, 3000);
 });
 $('btn-zoom').addEventListener('click', () => setZoom(!getBattleState().camera.isZoomedIn, updateZoomButtonLabel));
@@ -140,12 +145,13 @@ jumpSelect.addEventListener('change', () => {
   resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
-  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+  const power = stackedInitialPower(rule.stageIndex);
+  updateHud(power.base, power.mult, 0);
   renderHand();
   // 跳关（仅 QA/调试下拉框）同样会重建全新棋盘，补放一次升起冨效
   triggerFormationRise();
   setHint(`${rule.stageTitle} · 跳关预览，此局不计功德。`);
-  if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关：前 ${rule.lockedRings} 环已凝聚为「${rule.coreName}」（不可更改）`);
+  if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关 · ${rule.coreName} · ${rule.activeRingCount}环`);
 });
 $('btn-mute').addEventListener('click', (e) => {
   (e.currentTarget as HTMLButtonElement).textContent = sound.toggleMute() ? '🔇 静音' : '🔊 音效';
@@ -164,6 +170,10 @@ function loop(now: number): void {
     onEmptyConduit: sparkEmptyConduit,
     onBeat: (beat, bctx) => {
       handleBeatVisual(beat, bctx, playHeroCutIn);
+      if (beat.effectName && beat.sourceRing !== undefined) {
+        setHint(`${beat.at.slot + 1}眼 · 第${beat.sourceRing + 1}层 · ${beat.effectName} ${beat.text}`);
+        $('stack-guard').textContent = `本轮护盾 ${getBattleState().playback?.shownGuard ?? 0}`;
+      }
     },
     onAttackBuffered: (_att, all) => {
       lastReleaseStreak = all.length;
@@ -196,7 +206,9 @@ function loop(now: number): void {
     onCultivationChanged: animateTotalCultivation,
     onPlaybackComplete: (finalQi, outcome) => {
       finishComboCounter(lastReleaseStreak); lastReleaseStreak = 0;
-      updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, finalQi);
+      const power = stackedInitialPower(getBattleState().stageIndex);
+      updateHud(power.base, power.mult, finalQi);
+      renderHand();
       if (outcome === 'ASCENDED') {
         sfx.win();
         openEndModal(true, startNewRun);
@@ -207,8 +219,8 @@ function loop(now: number): void {
         sfx.fail();
         openEndModal(false, startNewRun);
       } else {
-        toast('本轮交锋已毕！可调整阵盘位置，再催「周天」斩杀夺宝。', 2800);
-        setHint('点「👁 窥探魔修」可随时查看对手阵盘与天材地宝，微调道韵顺序后再战！');
+        toast('本轮交锋已毕，可更换道具后继续斗法。', 2800);
+        setHint('点道具可更换装备，点「窥探魔修」查看对手阵盘。');
       }
     },
   });

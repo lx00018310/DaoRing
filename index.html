@@ -11,7 +11,7 @@
   </head>
   <body>
     <div id="stage">
-      <canvas id="cv" width="1600" height="900" aria-label="青竹星轨十二关斗法舞台"></canvas>
+      <canvas id="cv" width="1600" height="900" aria-label="山川星月十二关斗法阵盘"></canvas>
 
       <div class="hud-top">
         <div class="panel left-panel">
@@ -26,30 +26,31 @@
             <span class="cost-chip" id="cost-txt">运阵耗 6</span>
           </div>
           <div class="cult-row">
-            <span class="cult-lab">天材地宝</span>
+            <span class="cult-lab" id="cult-label">道具</span>
             <div id="treasures-bar" class="treasures-bar"></div>
             <b id="cult-val" class="cult-val" style="display:none">0</b>
             <div id="relics-bar" class="relics-bar"></div>
           </div>
           <div class="tool-row">
             <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
-            <button type="button" class="cam-btn" id="btn-autofill" title="将手牌按增幅→传导→释放顺序一键布入新环空位">⚡ 速布新环</button>
-            <button type="button" class="cam-btn" id="btn-fuse" disabled>✦ 三合一生阶</button>
+            <button type="button" class="cam-btn" id="btn-autofill" hidden>⚡ 速布新环</button>
+            <button type="button" class="cam-btn" id="btn-fuse" hidden disabled>✦ 三合一生阶</button>
             <button type="button" class="cam-btn gold-btn" id="btn-spy" title="神识窥探魔修的阵盘与天材地宝">👁 窥探魔修</button>
+            <button type="button" class="cam-btn" id="btn-ledger" disabled>逐眼战报</button>
             <button type="button" class="cam-btn" id="btn-flee" title="消耗少量修为遁走并重新搜寻本关魔修">💨 遁走换敌</button>
-            <select id="jump-stage" class="stage-select" title="快速切关测试各境界核心">
-              <option value="0">跳关预览：1关 炼气 (1环)</option>
-              <option value="1">2关 筑基 (2环)</option>
-              <option value="2">3关 筑基圆满 (3环)</option>
-              <option value="3">4关 金丹初结 (金丹+1环)</option>
-              <option value="4">5关 金丹中成 (金丹+2环)</option>
-              <option value="5">6关 金丹圆满 (金丹+3环)</option>
-              <option value="6">7关 元婴初生 (元婴+1环)</option>
-              <option value="7">8关 元婴出窍 (元婴+2环)</option>
-              <option value="8">9关 元婴圆满 (元婴+3环)</option>
-              <option value="9">10关 化神初悟 (神念+1环)</option>
-              <option value="10">11关 化神通天 (神念+2环)</option>
-              <option value="11">12关 化神问仙 (神念+3环)</option>
+            <select id="jump-stage" class="stage-select" title="阅览其他关卡，此局不计功德">
+              <option value="0">跳关阅览 · 1 炼气</option>
+              <option value="1">2 筑基展环</option>
+              <option value="2">3 筑基圆满</option>
+              <option value="3">4 金丹初结</option>
+              <option value="4">5 金丹蕴丹</option>
+              <option value="5">6 金丹大成</option>
+              <option value="6">7 元婴初生</option>
+              <option value="7">8 元婴出窍</option>
+              <option value="8">9 元婴圆满</option>
+              <option value="9">10 化神初悟</option>
+              <option value="10">11 化神通天</option>
+              <option value="11">12 化神圆满</option>
             </select>
             <button type="button" class="cam-btn" id="btn-mute">🔊 音效</button>
             <button type="button" class="cam-btn" id="btn-reset">重修</button>
@@ -72,11 +73,16 @@
             <span id="total-qi">0</span>
           </div>
           <div class="sub-tip" id="window-tip">当前 1 环（9 位）· 先攻吸纳实际伤害的 35% · 魔修存活则反攻</div>
+          <div class="sub-tip" id="stack-guard" hidden></div>
         </div>
       </div>
 
-      <div id="hint" role="status">点击下方道韵布入星轨，点右侧「周天」发起斗法！</div>
+      <div id="hint" role="status">点击阵眼查看道韵，选择起手道具后运转周天。</div>
       <div id="toast" aria-live="polite"></div>
+      <div id="stack-details" hidden>
+        <div id="ring-controls" aria-label="周天阵盘层级"></div>
+        <div id="ring-description"></div>
+      </div>
 
       <div id="dock">
         <div id="hand"></div>

@@ -9,6 +9,7 @@ import { createDao } from '../config';
 import { simulateBoardTick } from '../engine';
 import type { DaoRhyme, RingTrack } from '../types';
 import { FOE_CUTIN_STYLE, type FoeArt } from './foes';
+import { activeRunRings, createRunRings, forecastRingItems, getRingItem, RING_ITEMS, simulateStackedRings, stackedStageRule } from './stackedRings';
 import {
   ALL_RECIPES,
   ALL_TREASURE_IDS,
@@ -39,6 +40,7 @@ export interface OpponentProfile {
   powerScale: number;
   isHighRollBoss: boolean;
   allDaos: DaoRhyme[];
+  stacked?: { stage: number; items: string[]; guard: number };
 }
 
 export interface OpponentTurnSim {
@@ -206,7 +208,7 @@ export function simulateOpponentTurn(
   opponent: OpponentProfile,
   rng: () => number = Math.random,
 ): OpponentTurnSim {
-  const sim = simulateBoardTick(opponent.board, rng, {
+  const sim = opponent.stacked ? simulateStackedRings(opponent.board, opponent.stacked.items, opponent.stacked.stage) : simulateBoardTick(opponent.board, rng, {
     fullCycleMode: true,
     treasureMods: opponent.evaluation.modifiers,
   });
@@ -223,7 +225,7 @@ export function simulateOpponentTurn(
     if (entry.action === 'CHAIN_SPLIT') splitCount += 1;
     if (entry.action === 'FORCE_JUMP' && entry.toRing !== undefined) jumpCount += 1;
     if (entry.action === 'RELEASE') {
-      attackKinds.push(entry.detail.includes('剑') ? 'sword' : 'burst');
+      attackKinds.push(entry.configId === 'dao_sword' || entry.detail.includes('剑') ? 'sword' : 'burst');
     }
   }
   if (attackKinds.length === 0) attackKinds.push('burst');
@@ -237,6 +239,28 @@ export function simulateOpponentTurn(
     jumpCount,
     attackKinds,
     evaluation: opponent.evaluation,
+  };
+}
+
+export function generateStackedOpponent(stage: number, rng: () => number): OpponentProfile {
+  const rule = stackedStageRule(stage);
+  const board = activeRunRings(createRunRings(rng), rule.realmIndex);
+  const isHighRollBoss = stage >= 3 && rng() < 0.2;
+  const possibleItems = forecastRingItems(board, RING_ITEMS.map(item => item.id));
+  const items = shuffle(possibleItems.map(match => match.item.id), rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
+  const simulation = simulateStackedRings(board, items, stage);
+  const rawPower = Math.max(18, simulation.turnQiGenerated);
+  const target = rule.foePowerTarget;
+  const estimatedPower = Math.round(Math.min(target * 0.64, Math.max(target * 0.27, rawPower * 0.65)));
+  const maxCultivation = Math.round(target * (0.84 + rng() * 0.27 + (isHighRollBoss ? 0.13 : 0)));
+  const displayName = isHighRollBoss ? `${rule.foeName} · ${pickOne(HIGH_ROLL_TITLES, rng)}` : rule.foeName;
+  return {
+    id: nextStageUid('foe'), name: displayName, foeArt: rule.foeArt, foeHue: rule.foeHue,
+    skillName: items.length ? getRingItem(items[0]).name : FOE_CUTIN_STYLE[rule.foeArt].skill,
+    unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
+    cultivation: maxCultivation, maxCultivation, estimatedPower, powerScale: estimatedPower / rawPower,
+    isHighRollBoss, allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),
+    stacked: { stage, items, guard: Math.round(Math.min(simulation.guard, maxCultivation * 0.13)) },
   };
 }
 

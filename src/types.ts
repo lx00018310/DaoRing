@@ -6,6 +6,7 @@
 
 /** 道韵类别：传导 | 增幅 | 释放 */
 export type DaoCategory = 'CONDUCT' | 'AMPLIFY' | 'RELEASE';
+export type DaoSuit = 'mountain' | 'river' | 'star' | 'moon';
 
 /** 效果种类（由配置 effect 字段驱动，引擎按此分派） */
 export type EffectKind =
@@ -26,6 +27,7 @@ export interface DaoRhyme {
   category: DaoCategory;
   level: number;        // 等级 1 ~ 5
   description: string;
+  suit?: DaoSuit;
 }
 
 /** 能量束对象（在阵盘上移动的实体） */
@@ -225,6 +227,11 @@ export interface SimulationLogEntry {
   action: string;
   detail: string;
   qiDelta?: number;
+  sourceRing?: number;
+  effectName?: string;
+  configId?: string;
+  guardDelta?: number;
+  phaseOffset?: number;
 
   // V3 结构化字段供演出与分析回溯
   fromRing?: number;
