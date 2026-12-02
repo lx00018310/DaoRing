@@ -130,7 +130,7 @@ export function buildTimeline(
     }
     const here = ref(entry.ringIdx, entry.slotIdx);
     const track = ensure(entry.pulseId, entry);
-    const t = entry.beat !== undefined ? entry.beat - 1 : clocks.get(entry.pulseId) ?? 0;
+    const t = clocks.get(entry.pulseId) ?? 0;
     const power = powerOf(track);
     const beat = (kind: BeatKind, text: string, at: SlotRef = here, extra: Partial<Beat> = {}): void => {
       beats.push({ t, seq: entry.seq, kind, pulseId: entry.pulseId, at, text, ...extra });
@@ -186,7 +186,7 @@ export function buildTimeline(
         const slots = entry.spawnedSlots ?? [];
         const { baseQi, multiplier } = entry.spawnedPower ?? power;
         ids.forEach((childId, i) => {
-          const dest = ref(entry.spawnedRings?.[i] ?? entry.ringIdx, slots[i] ?? entry.slotIdx);
+          const dest = ref(entry.ringIdx, slots[i] ?? entry.slotIdx);
           const child: PulseTrack = {
             id: childId,
             parentId: entry.pulseId,
@@ -239,7 +239,7 @@ export function buildTimeline(
         releaseCount += 1;
         const releaseName = entry.detail.split('(')[0];
         beat('release', `+${qi}`, here, { qi, releaseName });
-        if (!entry.contributions) track.end = { t, kind: 'release', at: here };
+        track.end = { t, kind: 'release', at: here };
         break;
       }
       case 'EXPIRE':
