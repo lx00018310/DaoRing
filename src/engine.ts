@@ -38,6 +38,7 @@ export interface SimulationOptions {
   treasureMods?: TreasureModifiers;
   /** 主光晕走满每环，升维不跳眼，逆流只回气。 */
   continuousRings?: boolean;
+  mainReleaseBoost?: (pulse: EnergyPulse) => { multiplier: number; label: string } | undefined;
   onMainRune?: (
     pulse: EnergyPulse, node: DaoRhyme,
     emit: (action: string, detail: string, fields?: Partial<SimulationLogEntry>) => void,
@@ -101,7 +102,7 @@ function emptyResult(): SimulationResult {
  * 阵盘传导仿真
  */
 export function simulateBoardTick(
-  board: RingTrack[],
+  board: readonly RingTrack[],
   rng: Rng = Math.random,
   options: SimulationOptions = {},
 ): SimulationResult {
@@ -201,15 +202,18 @@ export function simulateBoardTick(
           }
           // 同环纯色共鸣与天材地宝总威压倍率
           factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
+          const boost = pulse.id === 'P0' ? options.mainReleaseBoost?.(pulse) : undefined;
+          factor *= boost?.multiplier ?? 1;
 
           const qi = Math.floor(pulse.baseQi * pulse.multiplier * factor);
           turnQiGenerated += qi;
           releasedCount += 1;
+          const effectName = boost ? `${node.name} · ${boost.label}` : node.name;
           log(
             pulse,
             'RELEASE',
-            `${node.name}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
-            { qiDelta: qi, ...(continuous && { sourceRing: pulse.ringIdx, configId: node.configId, effectName: node.name }) },
+            `${effectName}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
+            { qiDelta: qi, ...(continuous && { sourceRing: pulse.ringIdx, configId: node.configId, effectName }) },
           );
           if (fullCycle) break; // 全环模式下释放后继续走完本环并升维
           continue; // 经典模式能量束终结

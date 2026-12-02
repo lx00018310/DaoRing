@@ -69,7 +69,6 @@ export interface Beat {
   sourceRing?: number;
   effectName?: string;
   configId?: string;
-  guardDelta?: number;
 }
 
 export interface Timeline {
@@ -142,7 +141,7 @@ export function buildTimeline(
       beats.push({
         t, seq: entry.seq, kind, pulseId: entry.pulseId, at, text,
         ...(entry.sourceRing === undefined ? {} : {
-          sourceRing: entry.sourceRing, effectName: entry.effectName, configId: entry.configId, guardDelta: entry.guardDelta,
+          sourceRing: entry.sourceRing, effectName: entry.effectName, configId: entry.configId,
         }),
         ...extra,
       });
@@ -239,7 +238,7 @@ export function buildTimeline(
           : entry.ttlDelta !== undefined
             ? `连携 · 步数 +${entry.ttlDelta}`
             : `连携 · 倍率 +${entry.multiplierDelta ?? 0}`;
-        beat('synergy', entry.guardDelta !== undefined ? `护盾 +${entry.guardDelta}` : (entry.effectName ?? text));
+        beat('synergy', entry.effectName ?? text);
         break;
       }
       case 'CRUISE_LUCKY':

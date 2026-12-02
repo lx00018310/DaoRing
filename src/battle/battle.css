@@ -333,7 +333,7 @@ html, body {
   font-size: 13px;
 }
 
-#stack-guard { color: #ffe0a0 }
+#stack-core { color: #ffe0a0 }
 .stack-hand-title { min-width: 81px; text-align: center; color: #b9d8d2; font-size: 14px }
 .stack-item {
   flex: 0 0 auto;
@@ -359,10 +359,6 @@ html, body {
 .stack-reward .loot-card.picked { opacity: 1; border-color: #e5c980; background: #2f433d }
 .stack-match { color: #c7afa0; font-size: 12px; line-height: 1.5 }
 .stack-match.active { color: #91e9ca }
-.stack-wash { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap }
-.stack-wash label { display: grid; gap: 4px; color: #bad5cd; font-size: 12px }
-.stack-wash select { padding: 5px; color: #e2eee3; border: 1px solid #5b7e75; background: #132931; font: inherit }
-.stack-wash-msg { min-height: 20px; margin-top: 5px; color: #ebc18e; font-size: 12px }
 .stack-ledger { max-height: 420px; overflow: auto; padding-left: 34px; color: #a9d8cb }
 .stack-ledger li { padding: 5px 10px; border-bottom: 1px solid #294f50; font-size: 14px }
 .stack-ledger strong { margin-left: 18px; color: #ffe2a5 }
@@ -381,7 +377,7 @@ html, body {
   box-shadow: 0 17px 38px #050c12aa;
 }
 #wash-board h2 { margin: 0 0 8px; font-size: 24px; color: #ffdea3 }
-#wash-board p, #wash-board label { font-size: 13px; line-height: 1.55 }
+#wash-board p { font-size: 13px; line-height: 1.55 }
 #wash-board .wash-location { color: #ffe1a7; min-height: 31px }
 .wash-choices { display: flex; gap: 5px; flex-wrap: wrap }
 .wash-choices button[aria-pressed="true"] { background: #4c432d; border-color: #e8bc69 }
@@ -396,9 +392,15 @@ html, body {
 #stage.retreat #jump-stage { display: none }
 #stage.retreat #stack-details { bottom: 120px }
 #stage.retreat #hint { bottom: 80px }
-.wash-comparison { display: grid; gap: 7px; padding: 0; margin: 10px 0 0; list-style: none }
-.wash-comparison li { display: grid; grid-template-columns: 50px 1fr; gap: 5px; color: #bfe9e0; font-size: 12px }
-.wash-comparison li:first-child b { color: #f2ce8b }
+.wash-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 9px; font-size: 12px; color: #bfe9e0 }
+.wash-total strong { color: #f2ce8b; font-size: 15px }
+.wash-total span { color: #8ceacf }
+.wash-total span.loss { color: #ffb29b }
+.wash-comparison { display: grid; gap: 7px; padding: 0; margin: 10px 0; max-height: 105px; overflow: auto; list-style: none }
+.wash-comparison li { display: grid; gap: 3px; color: #bfe9e0; font-size: 12px }
+.wash-comparison b { color: #f2ce8b }
+.wash-no-change { color: #bfe9e0 }
+#confirm-wash { margin-top: 8px }
 .stack-reward #shop-advance { margin-left: 10px }
 
 .orb-card {

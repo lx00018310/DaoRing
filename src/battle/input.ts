@@ -40,6 +40,7 @@ export function stageToWorld(sx: number, sy: number): Pt {
 export function hitTest(sx: number, sy: number): SlotRef | null {
   const rule = currentRule();
   const stacked = getBattleState().stacked;
+  const washing = isStackedWashing();
   const wp = stageToWorld(sx, sy);
   let best: { ref: SlotRef; dist: number } | null = null;
   const start = rule.lockedRings;
@@ -48,8 +49,10 @@ export function hitTest(sx: number, sy: number): SlotRef | null {
     for (let s = 0; s < SLOTS_PER_RING; s++) {
       const p = slotPos(r, s);
       const condensed = stacked && r !== stacked.layer;
-      const d = Math.hypot(wp.x - p.x, wp.y - (p.y - (condensed ? 0 : 16)));
-      if (d <= (condensed ? 7 : 25) && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
+      const iconOffset = condensed || washing ? 0 : 16;
+      const d = Math.hypot(wp.x - p.x, wp.y - (p.y - iconOffset));
+      const radius = washing ? 10 : condensed ? 7 : 25;
+      if (d <= radius && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
     }
   }
   return best ? best.ref : null;
@@ -123,6 +126,7 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       e.preventDefault();
       const state = getBattleState();
       if (state.stacked) {
+        if (isStackedWashing()) return;
         if (Math.abs(e.deltaY) < 1 || e.timeStamp - lastLayerWheel < 140) return;
         const layer = state.stacked.layer - Math.sign(e.deltaY);
         if (setStackedLayer(layer)) {
@@ -156,7 +160,6 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       if (washing) {
         if (setStackedWashDraft({ target: hit })) {
           setInspectedSlot(hit);
-          cb.onRenderHand();
           cb.onWashTarget();
         }
         return;

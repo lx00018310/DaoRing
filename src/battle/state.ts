@@ -107,8 +107,6 @@ export interface Playback {
   playerStrike: PlayerStrikeResult | null;
   foeStrike: FoeStrikeResult | null;
   drainRatioBonus: number;
-  guard?: number;
-  shownGuard?: number;
 }
 
 export interface PathLink {
@@ -182,7 +180,7 @@ interface StackedReward {
   washOffers: WashOffer[];
   washed: WashOffer | null;
   final: boolean;
-  draft: { offerId: string | null; target: SlotRef | null; artId: string | null };
+  draft: { offerId: string | null; target: SlotRef | null };
   shop: string[] | null;
   purchased: string | null;
 }
@@ -408,12 +406,10 @@ export function isStackedWashing(): boolean {
 
 export function setStackedWashDraft(partial: Partial<StackedReward['draft']>): boolean {
   if (!isStackedWashing() || !stacked?.reward) return false;
-  if (partial.artId && !stacked.owned.includes(partial.artId)) return false;
   if (partial.offerId && !stacked.reward.washOffers.some(offer => offer.id === partial.offerId)) return false;
   const ref = partial.target;
   if (ref && (!board[ref.ring] || !Number.isInteger(ref.slot) || ref.slot < 0 || ref.slot >= SLOTS_PER_RING)) return false;
   Object.assign(stacked.reward.draft, partial);
-  if (ref) stacked.layer = ref.ring;
   return true;
 }
 
@@ -434,7 +430,6 @@ export function commitStackedWash(): boolean {
   const preview = stackedWashPreview();
   if (!preview || !stacked?.reward) return false;
   board[preview.target.ring].slots[preview.target.slot] = preview.offer.dao;
-  stacked.inspectedItem = stacked.reward.draft.artId ?? stacked.inspectedItem;
   stacked.reward.washed = preview.offer;
   return true;
 }
@@ -450,7 +445,7 @@ export function buyStackedDaoArt(id: string): boolean {
   const reward = stacked?.reward;
   if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.purchased
     || !reward.shop?.includes(id) || stacked.owned.includes(id)) return false;
-  const price = daoArtShopPrice(stageIndex, id);
+  const price = daoArtShopPrice(stageIndex);
   if (qi <= price) return false;
   qi -= price;
   reward.purchased = id;
@@ -775,7 +770,6 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     playerStrike: null,
     foeStrike: null,
     drainRatioBonus: playerEval.modifiers.drainRatioBonus ?? 0,
-    ...(layered && { guard: layered.guard, shownGuard: 0 }),
   };
   return playback;
 }
@@ -840,7 +834,6 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
 
     while (playback.beatIdx < tl.beats.length && tl.beats[playback.beatIdx].t <= playback.clock) {
       const beat = tl.beats[playback.beatIdx];
-      if (beat.guardDelta) playback.shownGuard = (playback.shownGuard ?? 0) + beat.guardDelta;
       const key = slotKey(beat.at.ring, beat.at.slot);
       playback.triggeredNodes.add(key);
       const node = board[beat.sourceRing ?? beat.at.ring]?.slots[beat.at.slot];
@@ -929,9 +922,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       playback.phase = 'PLAYER_SALVO';
       playback.phaseTimer = 0.62;
       playback.shownQi = tl.totalQi;
-      const guarded = Math.min(opponent.stacked?.guard ?? 0, Math.floor(tl.totalQi * 0.35));
-      const strike = resolvePlayerStrike(tl.totalQi - guarded, opponent.cultivation, playback.drainRatioBonus);
-      strike.playerPower = tl.totalQi;
+      const strike = resolvePlayerStrike(tl.totalQi, opponent.cultivation, playback.drainRatioBonus);
       playback.playerStrike = strike;
       opponent.cultivation = Math.max(0, opponent.cultivation - strike.foeLoss);
       qi += strike.playerGain;
@@ -961,9 +952,6 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       playback.phase = 'FOE_SALVO';
       playback.phaseTimer = 0.56;
       const fStrike = resolveFoeStrike(playback.foeSim.power, qi);
-      const guard = Math.min(playback.guard ?? 0, Math.floor(fStrike.playerLoss * 0.45));
-      fStrike.playerLoss -= guard;
-      fStrike.playerFallen = fStrike.playerLoss >= qi;
       playback.foeStrike = fStrike;
       qi = Math.max(0, qi - fStrike.playerLoss);
       cb.onFoeSalvoFire?.(playback.foeSim, fStrike);
@@ -1007,7 +995,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
             const final = stageIndex === TOTAL_STAGES - 1;
             stacked.reward = {
               washOffers: drawWashOffers(stageIndex, rng), washed: null, final,
-              draft: { offerId: null, target: null, artId: stacked.inspectedItem ?? stacked.owned[0] ?? null },
+              draft: { offerId: null, target: null },
               shop: null, purchased: null,
             };
           } else {

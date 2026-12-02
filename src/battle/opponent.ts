@@ -40,7 +40,7 @@ export interface OpponentProfile {
   powerScale: number;
   isHighRollBoss: boolean;
   allDaos: DaoRhyme[];
-  stacked?: { stage: number; items: string[]; guard: number };
+  stacked?: { stage: number; items: string[] };
 }
 
 export interface OpponentTurnSim {
@@ -247,7 +247,7 @@ export function generateStackedOpponent(stage: number, rng: () => number): Oppon
   const board = activeRunRings(createRunRings(rng), rule.unlockedRings);
   const isHighRollBoss = stage >= 3 && rng() < 0.2;
   const possibleItems = forecastDaoArts(board, DAO_ARTS.map(item => item.id));
-  const items = shuffle(possibleItems.map(match => match.art.id), rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
+  const items = shuffle([...new Set(possibleItems.map(match => match.art.id))], rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
   const simulation = simulateStackedRings(board, items, stage, () => 0.48);
   const rawPower = Math.max(18, simulation.turnQiGenerated);
   const target = rule.foePowerTarget;
@@ -260,7 +260,7 @@ export function generateStackedOpponent(stage: number, rng: () => number): Oppon
     unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
     cultivation: maxCultivation, maxCultivation, estimatedPower, powerScale: estimatedPower / rawPower,
     isHighRollBoss, allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),
-    stacked: { stage, items, guard: Math.round(Math.min(simulation.guard, maxCultivation * 0.13)) },
+    stacked: { stage, items },
   };
 }
 

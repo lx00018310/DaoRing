@@ -24,7 +24,7 @@ import {
   type BufferedAttack,
   type RunHighlights,
 } from './state';
-import { coreDescription, getDaoArt, daoArtEffect, daoArtTrigger, stackedInitialPower, SUITS } from './stackedRings';
+import { coreDescription, getDaoArt, daoArtDescription, stackedInitialPower, SUITS } from './stackedRings';
 import { openStackedShop, renderStackedControls, renderStackedWash } from './stackedHud';
 import type { ClashResult, OpponentProfile, OpponentTurnSim } from './opponent';
 import {
@@ -151,7 +151,7 @@ export function updateHud(base: number, mult: number, total: number): void {
       const chip = document.createElement('span');
       chip.className = 'tr-chip';
       chip.textContent = `${item.glyph} ${item.name}`;
-      chip.title = `${daoArtTrigger(item)} · ${daoArtEffect(item, st.stageIndex)}`;
+      chip.title = daoArtDescription(item);
       trBar.append(chip);
     }
   }
@@ -198,7 +198,7 @@ ${t.description}`
       const chip = document.createElement('span');
       chip.className = 'tr-chip';
       chip.textContent = `${item.glyph} ${item.name}`;
-      chip.title = daoArtTrigger(item);
+      chip.title = daoArtDescription(item);
       chip.onclick = openSpyModal;
       foeTrBar.append(chip);
     }
@@ -209,13 +209,12 @@ ${t.description}`
   const drainPct = Math.round(Math.min(60, (0.35 + (ev.modifiers.drainRatioBonus ?? 0)) * 100));
   const activeSlots = rule.activeRingCount * SLOTS_PER_RING;
   $('window-tip').textContent = `活跃 ${rule.activeRingCount} 环（${activeSlots} 位）· 先攻吸纳实际伤害的 ${drainPct}% · 魔修存活则反攻`;
-  const guardHud = $('stack-guard');
-  guardHud.hidden = !st.stacked;
+  const coreHud = $('stack-core');
+  coreHud.hidden = !st.stacked;
   if (st.stacked) {
     $('window-tip').textContent = st.playback ? `第 ${st.playback.activeAnimRing + 1} / ${rule.activeRingCount} 环 · 走满后齐射`
       : `${rule.activeRingCount}环 · ${rule.activeRingCount * SLOTS_PER_RING}眼 · 悬停道法查看路径`;
-    guardHud.textContent = st.playback ? `本轮护盾 ${formatQi(st.playback.shownGuard ?? 0)}`
-      : (coreDescription(rule.realmIndex) || '山川星月标花色 · 道法借阵发招');
+    coreHud.textContent = coreDescription(rule.realmIndex) || '同花色连到万剑或灵爆 · 在用道法强化出招';
   }
 
   const locked = !!st.playback || st.runStatus !== 'PLAYING';
@@ -360,7 +359,7 @@ export function openSpyModal(): void {
       <div class="loot-sec-title">${foe.stacked ? '魔修道法' : '魔修携带的天材地宝'}</div>
       <div class="loot-grid">${foe.stacked ? foe.stacked.items.map(id => {
         const item = getDaoArt(id);
-        return `<div class="loot-card"><b>${item.glyph} ${item.name}</b><p>${daoArtTrigger(item)} · ${daoArtEffect(item, st.stageIndex)}</p></div>`;
+        return `<div class="loot-card"><b>${item.glyph} ${item.name}</b><p>${daoArtDescription(item)}</p></div>`;
       }).join('') : trHtml}</div>
       <div class="loot-sec-title">${foe.stacked ? '道韵阵盘 · 由低层到高层' : '魔修阵盘'}</div>
       <div class="spy-rings">${ringRows}</div>
@@ -406,7 +405,7 @@ export function openRewardModal(onRestart: () => void): void {
     };
     modalEl.hidden = true;
     resetComboCounter();
-    setHint('请在阵盘上点击一个阵眼洗髓，可切换道法对照变化。');
+    setHint('云台洗髓 · 选一枚新道韵，点任意阵眼查看变化。');
     refreshWashPanel = () => renderStackedWash($('wash-board'), () => {
       if (getBattleState().stacked?.reward?.final) advance();
       else openStackedShop(modalEl, advance, update);

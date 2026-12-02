@@ -177,7 +177,6 @@ function loop(now: number): void {
       if (beat.effectName && beat.sourceRing !== undefined) {
         setHint(`第${beat.sourceRing + 1}环 · ${beat.at.slot + 1}眼 · ${beat.effectName} ${beat.text}`);
         const st = getBattleState();
-        $('stack-guard').textContent = `本轮护盾 ${st.playback?.shownGuard ?? 0}`;
         $('window-tip').textContent = `第 ${(st.playback?.activeAnimRing ?? 0) + 1} / ${st.board.length} 环 · 走满后齐射`;
       }
     },

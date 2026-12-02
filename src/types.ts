@@ -230,7 +230,6 @@ export interface SimulationLogEntry {
   sourceRing?: number;
   effectName?: string;
   configId?: string;
-  guardDelta?: number;
 
   // V3 结构化字段供演出与分析回溯
   fromRing?: number;
