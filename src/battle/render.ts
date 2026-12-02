@@ -6,11 +6,11 @@ import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVis
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
-import { currentRule, getBattleState, getSlotPaths, isStackedBattle, slotKey, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
+import { currentRule, getBattleState, getSlotPaths, isStackedBattle, isStackedWashing, slotKey, stackedWashPreview, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
 import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult } from './opponent';
 import type { Beat, SlotRef } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
-import { forecastRingItems, SUITS } from './stackedRings';
+import { forecastDaoArts, SUITS, type DaoArtMatch } from './stackedRings';
 
 import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
 export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W };
@@ -874,8 +874,10 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
   c.restore();
 }
 
-function drawStackedPreview(c: CanvasRenderingContext2D, refs: SlotRef[], key: string): void {
-  if (previewTraceKey !== key) {
+function drawStackedPreview(
+  c: CanvasRenderingContext2D, refs: SlotRef[], key: string, variant: 'gold' | 'before' | 'after' = 'gold',
+): void {
+  if (variant !== 'before' && previewTraceKey !== key) {
     previewTraceKey = key;
     previewTraceStarted = time;
   }
@@ -884,12 +886,14 @@ function drawStackedPreview(c: CanvasRenderingContext2D, refs: SlotRef[], key: s
   const end = refs.at(-1)!;
   const last = end.ring * SLOTS_PER_RING + end.slot;
   const start = refs.length === 1 ? Math.max(0, first - 2) : first;
-  const revealed = Math.min(last, start + Math.floor((time - previewTraceStarted) * 50) + 1);
+  const revealed = variant === 'before' ? last : Math.min(last, start + Math.floor((time - previewTraceStarted) * 50) + 1);
+  const light = variant === 'after' ? '#8affdf' : variant === 'before' ? '#ffd488a6' : '#ffe09c';
+  const track = variant === 'after' ? '#77e8ca72' : '#b9a56588';
   const step = Math.PI * 2 / SLOTS_PER_RING;
   c.save();
   for (const [through, stroke, width] of [
-    [last, '#b9a56588', 1.4],
-    [revealed, '#ffe09c', 3],
+    [last, track, 1.4],
+    [revealed, light, variant === 'before' ? 5 : 3],
   ] as const) {
     c.strokeStyle = stroke;
     c.lineWidth = width;
@@ -910,7 +914,7 @@ function drawStackedPreview(c: CanvasRenderingContext2D, refs: SlotRef[], key: s
   for (const ref of refs) {
     const reached = ref.ring * SLOTS_PER_RING + ref.slot <= revealed;
     if (reached) {
-      c.strokeStyle = '#f9d4894d';
+      c.strokeStyle = variant === 'after' ? '#7efcc34d' : '#f9d4894d';
       c.lineWidth = 2.6;
       const radius = stackedRadius(ref.ring);
       c.beginPath();
@@ -918,7 +922,7 @@ function drawStackedPreview(c: CanvasRenderingContext2D, refs: SlotRef[], key: s
       c.stroke();
     }
     const p = slotPos(ref.ring, ref.slot);
-    c.strokeStyle = reached ? '#ffeebd' : '#b9a565aa';
+    c.strokeStyle = reached ? light : track;
     c.lineWidth = 2;
     c.beginPath();
     c.arc(p.x, p.y, ref === end ? 10 : 7, 0, Math.PI * 2);
@@ -1242,7 +1246,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
 
 function drawBufferedSeals(c: CanvasRenderingContext2D): void {
   const pb = getBattleState().playback;
-  if (!pb || (pb.phase !== 'ORBIT' && pb.phase !== 'PLAYER_CLIMAX') || pb.bufferedAttacks.length === 0) return;
+  if (!pb || (pb.phase !== 'ORBIT' && pb.phase !== 'ORBIT_SETTLE' && pb.phase !== 'PLAYER_CLIMAX') || pb.bufferedAttacks.length === 0) return;
 
   const list = pb.bufferedAttacks;
   const maxShow = Math.min(list.length, 8);
@@ -1309,7 +1313,7 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
   let drawnPulses = 0;
   for (const track of tl.pulses) {
     if (tNow < track.birth) continue;
-    if (drawnPulses >= 8) break;
+    if (drawnPulses >= (stacked ? 12 : 8)) break;
     if (track.end && tNow > track.end.t + 0.16) continue;
 
     const branchIndex = track.parentId ? Number(track.id.slice(1)) : 0;
@@ -1325,8 +1329,9 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
     let onRingStream = activeRing >= rule.lockedRings;
 
     for (const mv of track.moves) {
-      if (tNow >= mv.t && tNow <= mv.t + 1) {
-        const u = tNow - mv.t;
+      const duration = mv.duration ?? 1;
+      if (tNow >= mv.t && tNow <= mv.t + duration) {
+        const u = (tNow - mv.t) / duration;
         moveKind = mv.kind;
         if ((mv.from.ring === mv.to.ring || stacked) && mv.from.ring >= rule.lockedRings) {
           // 同环顺滑弧线传导：严格贴合圆环椭圆，绝不跳动
@@ -1365,7 +1370,7 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
           onRingStream = false;
         }
         break;
-      } else if (tNow > mv.t + 1) {
+      } else if (tNow > mv.t + duration) {
         activeRing = mv.to.ring;
         curAngle = slotAngle(mv.to.slot);
         pos = pointOnRing(activeRing, curAngle);
@@ -1648,11 +1653,17 @@ export function render(): void {
   const nodes: { r: number; s: number; y: number; node: DaoRhyme | null }[] = [];
   if (st.stacked) {
     const activeRing = st.playback ? st.playback.activeAnimRing : st.stacked.layer;
+    const washing = isStackedWashing();
+    const wash = washing ? stackedWashPreview() : null;
     if (!st.playback) {
       const focused = st.hoveredSlot ?? st.inspectedSlot;
-      const item = st.stacked.inspectedItem;
-      const match = item ? forecastRingItems(st.board, [item])[0] : null;
-      const refs = match?.visits ?? (!item && focused ? [focused] : []);
+      const item = washing ? st.stacked.reward?.draft.artId : st.stacked.inspectedItem;
+      const match = item ? forecastDaoArts(st.board, [item])[0] : null;
+      const refsOf = (match: DaoArtMatch): SlotRef[] => {
+        const origin = match.route[0];
+        return origin === match.visits[0] ? match.visits : [origin, ...match.visits];
+      };
+      const refs = match ? refsOf(match) : (!item && focused ? [focused] : []);
       for (const [ring, track] of st.board.entries()) {
         if (ring === activeRing) continue;
         for (const [slot, rune] of track.slots.entries()) {
@@ -1663,14 +1674,32 @@ export function render(): void {
           c.fill();
         }
       }
-      drawStackedPreview(c, refs, item ? `${item}:${refs.map(r => slotKey(r.ring, r.slot)).join('/')}`
-        : focused ? slotKey(focused.ring, focused.slot) : '');
+      const key = item ? `${item}:${refs.map(r => slotKey(r.ring, r.slot)).join('/')}`
+        : focused ? slotKey(focused.ring, focused.slot) : '';
+      if (washing) {
+        drawStackedPreview(c, refs, key, 'before');
+        const after = wash && item ? forecastDaoArts(wash.board, [item])[0] : null;
+        if (after && wash) {
+          drawStackedPreview(c, refsOf(after), `${key}:${wash.offer.id}:${slotKey(wash.target.ring, wash.target.slot)}`, 'after');
+        }
+      } else drawStackedPreview(c, refs, key);
     }
     for (let s = 0; s < SLOTS_PER_RING; s++) {
-      nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: st.board[activeRing].slots[s] });
+      nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: (wash?.board ?? st.board)[activeRing].slots[s] });
     }
     nodes.sort((a, b) => a.y - b.y);
     for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
+    const target = washing ? st.stacked.reward?.draft.target : null;
+    if (target) {
+      const p = slotPos(target.ring, target.slot);
+      c.save();
+      c.strokeStyle = '#a1ffe2';
+      c.lineWidth = 2.8;
+      c.beginPath();
+      c.arc(p.x, p.y, 15, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
   } else {
     for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
       for (let s = 0; s < SLOTS_PER_RING; s++) nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });

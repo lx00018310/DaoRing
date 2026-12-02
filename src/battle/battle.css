@@ -367,6 +367,30 @@ html, body {
 .stack-ledger li { padding: 5px 10px; border-bottom: 1px solid #294f50; font-size: 14px }
 .stack-ledger strong { margin-left: 18px; color: #ffe2a5 }
 
+#wash-board {
+  position: absolute;
+  z-index: 20;
+  top: 216px;
+  right: 22px;
+  width: 355px;
+  padding: 18px 19px;
+  border: 1px solid #71968e;
+  border-radius: 12px;
+  background: #102329f5;
+  color: #e0eee4;
+  box-shadow: 0 17px 38px #050c12aa;
+}
+#wash-board h2 { margin: 0 0 8px; font-size: 24px; color: #ffdea3 }
+#wash-board p, #wash-board label { font-size: 13px; line-height: 1.55 }
+#wash-board .wash-location { color: #ffe1a7; min-height: 31px }
+.wash-choices { display: flex; gap: 5px; flex-wrap: wrap }
+.wash-choices button[aria-pressed="true"] { background: #4c432d; border-color: #e8bc69 }
+#confirm-wash:disabled { opacity: .48; cursor: default }
+.wash-comparison { display: grid; gap: 7px; padding: 0; margin: 10px 0 0; list-style: none }
+.wash-comparison li { display: grid; grid-template-columns: 50px 1fr; gap: 5px; color: #bfe9e0; font-size: 12px }
+.wash-comparison li:first-child b { color: #f2ce8b }
+.stack-reward #shop-advance { margin-left: 10px }
+
 .orb-card {
   position: relative;
   flex: 0 0 auto;

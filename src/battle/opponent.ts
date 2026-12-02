@@ -9,7 +9,7 @@ import { createDao } from '../config';
 import { simulateBoardTick } from '../engine';
 import type { DaoRhyme, RingTrack } from '../types';
 import { FOE_CUTIN_STYLE, type FoeArt } from './foes';
-import { activeRunRings, createRunRings, forecastRingItems, getRingItem, RING_ITEMS, simulateStackedRings, stackedStageRule } from './stackedRings';
+import { activeRunRings, createRunRings, forecastDaoArts, getDaoArt, DAO_ARTS, simulateStackedRings, stackedStageRule } from './stackedRings';
 import {
   ALL_RECIPES,
   ALL_TREASURE_IDS,
@@ -246,8 +246,8 @@ export function generateStackedOpponent(stage: number, rng: () => number): Oppon
   const rule = stackedStageRule(stage);
   const board = activeRunRings(createRunRings(rng), rule.unlockedRings);
   const isHighRollBoss = stage >= 3 && rng() < 0.2;
-  const possibleItems = forecastRingItems(board, RING_ITEMS.map(item => item.id));
-  const items = shuffle(possibleItems.map(match => match.item.id), rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
+  const possibleItems = forecastDaoArts(board, DAO_ARTS.map(item => item.id));
+  const items = shuffle(possibleItems.map(match => match.art.id), rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
   const simulation = simulateStackedRings(board, items, stage, () => 0.48);
   const rawPower = Math.max(18, simulation.turnQiGenerated);
   const target = rule.foePowerTarget;
@@ -256,7 +256,7 @@ export function generateStackedOpponent(stage: number, rng: () => number): Oppon
   const displayName = isHighRollBoss ? `${rule.foeName} · ${pickOne(HIGH_ROLL_TITLES, rng)}` : rule.foeName;
   return {
     id: nextStageUid('foe'), name: displayName, foeArt: rule.foeArt, foeHue: rule.foeHue,
-    skillName: items.length ? getRingItem(items[0]).name : FOE_CUTIN_STYLE[rule.foeArt].skill,
+    skillName: items.length ? getDaoArt(items[0]).name : FOE_CUTIN_STYLE[rule.foeArt].skill,
     unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
     cultivation: maxCultivation, maxCultivation, estimatedPower, powerScale: estimatedPower / rawPower,
     isHighRollBoss, allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),

@@ -18,6 +18,7 @@ import {
   openRewardModal,
   openSpyModal,
   openStackedLedger,
+  refreshStackedWash,
   
   resetDisplayedCultivation,
   
@@ -67,12 +68,13 @@ function startNewRun(): void {
   resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
+  $('wash-board').hidden = true;
   jumpSelect.value = '0';
   updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
   renderHand();
   // 法阵升起开场动效：仅在本局棋盘首次出现时播放一次，不随每回合「周天」重放
   triggerFormationRise();
-  setHint('炼气开脉 · 点击阵眼查看道韵，从下方取得一件起手道具。');
+  setHint('炼气开脉 · 点击阵眼查看道韵，从下方抽取起手道法。');
 }
 
 function onRunClick(): void {
@@ -96,6 +98,7 @@ bindCanvasInput(canvas, {
   onRenderHand: renderHand,
   onHint: setHint,
   onToast: toast,
+  onWashTarget: refreshStackedWash,
 });
 
 $('btn-run').addEventListener('click', onRunClick);
@@ -145,6 +148,7 @@ jumpSelect.addEventListener('change', () => {
   resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
+  $('wash-board').hidden = true;
   const power = stackedInitialPower(rule.stageIndex);
   updateHud(power.base, power.mult, 0);
   renderHand();
@@ -182,6 +186,7 @@ function loop(now: number): void {
       const sumQi = all.reduce((acc, a) => acc + a.qi, 0);
       updateComboCounter(all.length, sumQi);
     },
+    onOrbitSettled: () => { setHint('周天收束 · 蓄势待发'); sfx.chime(2); },
     onLiveAttackUpdate: (livePower, base, mult, attackCount, highlights) => {
       updateBattleScore(base, mult, livePower);
       updateLiveAttackHud(livePower, base, mult, attackCount, highlights);
@@ -221,8 +226,8 @@ function loop(now: number): void {
         sfx.fail();
         openEndModal(false, startNewRun);
       } else {
-        toast('本轮交锋已毕，可更换道具后继续斗法。', 2800);
-        setHint('点道具可更换装备，点「窥探魔修」查看对手阵盘。');
+        toast('本轮交锋已毕，可更换道法后继续斗法。', 2800);
+        setHint('点击道法更换运用，点「窥探魔修」查看对手阵盘。');
       }
     },
   });

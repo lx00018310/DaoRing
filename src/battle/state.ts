@@ -38,7 +38,7 @@ import {
   type StageRule,
 } from './twelveStages';
 import {
-  activeRunRings, createRunRings, drawRingItems, drawWashOffers, equipmentLimit, simulateStackedRings,
+  activeRunRings, createRunRings, daoArtShopPrice, drawDaoArts, drawWashOffers, daoArtLimit, simulateStackedRings,
   stackedInitialPower, stackedStageRule, type WashOffer,
 } from './stackedRings';
 
@@ -56,7 +56,7 @@ export interface LedgerEntry {
   kind: 'add' | 'mult' | 'release';
 }
 
-export type PlaybackPhase = 'ORBIT' | 'PLAYER_CLIMAX' | 'PLAYER_SALVO' | 'FOE_CLIMAX' | 'FOE_SALVO' | 'HOLD';
+export type PlaybackPhase = 'ORBIT' | 'ORBIT_SETTLE' | 'PLAYER_CLIMAX' | 'PLAYER_SALVO' | 'FOE_CLIMAX' | 'FOE_SALVO' | 'HOLD';
 
 export interface BufferedAttack {
   id: number;
@@ -179,11 +179,12 @@ export interface BattleStateSnapshot {
 }
 
 interface StackedReward {
-  choices: string[];
-  claimed: string | null;
   washOffers: WashOffer[];
   washed: WashOffer | null;
   final: boolean;
+  draft: { offerId: string | null; target: SlotRef | null; artId: string | null };
+  shop: string[] | null;
+  purchased: string | null;
 }
 
 interface StackedFormation {
@@ -192,6 +193,7 @@ interface StackedFormation {
   owned: string[];
   equipped: string[];
   opening: string[];
+  openingRevealed: boolean;
   inspectedItem: string | null;
   reward: StackedReward | null;
 }
@@ -337,14 +339,14 @@ function createStackedFormation(rng: () => number, isPreview: boolean): void {
   board = activeRunRings(rings, rule.unlockedRings);
   const owned: string[] = [];
   if (isPreview) {
-    for (let slot = 0; slot < equipmentLimit(rule.realmIndex) - 1; slot++) {
-      owned.push(drawRingItems(board, owned, rng)[0]);
+    for (let slot = 0; slot < daoArtLimit(rule.realmIndex) - 1; slot++) {
+      owned.push(drawDaoArts(board, owned, rng)[0]);
     }
   }
   stacked = {
     rings, layer: board.length - 1, owned, equipped: [...owned],
-    opening: drawRingItems(board, owned, rng, !isPreview, 3 + (isPreview ? 0 : blessings.initialHand)),
-    inspectedItem: null, reward: null,
+    opening: drawDaoArts(board, owned, rng, !isPreview, 3 + (isPreview ? 0 : blessings.initialHand)),
+    openingRevealed: false, inspectedItem: null, reward: null,
   };
   hand = [];
   treasures = [];
@@ -354,7 +356,8 @@ function createStackedFormation(rng: () => number, isPreview: boolean): void {
 }
 
 export function setStackedLayer(layer: number): boolean {
-  if (!stacked || playback || runStatus !== 'PLAYING' || !Number.isInteger(layer) || !board[layer] || layer === stacked.layer) return false;
+  if (!stacked || playback || (runStatus !== 'PLAYING' && !isStackedWashing())
+    || !Number.isInteger(layer) || !board[layer] || layer === stacked.layer) return false;
   stacked.layer = layer;
   inspectedSlot = hoveredSlot = null;
   return true;
@@ -371,48 +374,97 @@ export function toggleStackedItem(id: string): boolean {
     stacked.equipped = stacked.equipped.filter(item => item !== id);
     return true;
   }
-  if (stacked.equipped.length >= equipmentLimit(currentRule().realmIndex)) return false;
+  if (stacked.equipped.length >= daoArtLimit(currentRule().realmIndex)) return false;
   stacked.equipped.push(id);
   return true;
 }
 
 export function claimStackedItem(id: string): boolean {
-  if (!stacked || playback) return false;
-  if (runStatus === 'PLAYING' && stacked.opening.includes(id)) {
-    stacked.opening = [];
-  } else if (runStatus === 'REWARD' && stacked.reward && !stacked.reward.claimed && stacked.reward.choices.includes(id)) {
-    stacked.reward.claimed = id;
-  } else {
-    return false;
-  }
-  stacked.owned.push(id);
-  if (stacked.equipped.length < equipmentLimit(currentRule().realmIndex)) stacked.equipped.push(id);
-  stacked.inspectedItem = id;
+  if (!stacked?.openingRevealed || playback || runStatus !== 'PLAYING' || !stacked.opening.includes(id)) return false;
+  stacked.opening = [];
+  learnDaoArt(stacked, id, currentRule().realmIndex);
   return true;
+}
+
+export function revealOpeningDaoArts(): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.opening.length || stacked.openingRevealed) return false;
+  stacked.openingRevealed = true;
+  return true;
+}
+
+function learnDaoArt(stacked: StackedFormation, id: string, realm: number): void {
+  stacked.owned.push(id);
+  if (stacked.equipped.length < daoArtLimit(realm)) stacked.equipped.push(id);
+  stacked.inspectedItem = id;
 }
 
 export function stackedNextBoard(): readonly RingTrack[] {
   return stacked ? activeRunRings(stacked.rings, stackedStageRule(stageIndex + 1).unlockedRings) : board;
 }
 
-export function washStackedRing(offerId: string, ring: number, slot: number): boolean {
-  if (runStatus !== 'REWARD' || !stacked?.reward || stacked.reward.washed) return false;
+export function isStackedWashing(): boolean {
+  return runStatus === 'REWARD' && !!stacked?.reward && !stacked.reward.washed;
+}
+
+export function setStackedWashDraft(partial: Partial<StackedReward['draft']>): boolean {
+  if (!isStackedWashing() || !stacked?.reward) return false;
+  if (partial.artId && !stacked.owned.includes(partial.artId)) return false;
+  if (partial.offerId && !stacked.reward.washOffers.some(offer => offer.id === partial.offerId)) return false;
+  const ref = partial.target;
+  if (ref && (!board[ref.ring] || !Number.isInteger(ref.slot) || ref.slot < 0 || ref.slot >= SLOTS_PER_RING)) return false;
+  Object.assign(stacked.reward.draft, partial);
+  if (ref) stacked.layer = ref.ring;
+  return true;
+}
+
+export function stackedWashPreview(): { target: SlotRef; offer: WashOffer; board: RingTrack[] } | null {
+  if (!isStackedWashing() || !stacked?.reward) return null;
+  const { offerId, target } = stacked.reward.draft;
   const offer = stacked.reward.washOffers.find(option => option.id === offerId);
-  const slots = board[ring]?.slots;
-  if (!offer || !slots || !Number.isInteger(slot) || slot < 0 || slot >= SLOTS_PER_RING) return false;
-  slots[slot] = offer.dao;
-  stacked.reward.washed = offer;
+  if (!target || !offer) return null;
+  const preview = [...board];
+  const ring = preview[target.ring];
+  const slots = [...ring.slots];
+  slots[target.slot] = offer.dao;
+  preview[target.ring] = { ...ring, slots };
+  return { target, offer, board: preview };
+}
+
+export function commitStackedWash(): boolean {
+  const preview = stackedWashPreview();
+  if (!preview || !stacked?.reward) return false;
+  board[preview.target.ring].slots[preview.target.slot] = preview.offer.dao;
+  stacked.inspectedItem = stacked.reward.draft.artId ?? stacked.inspectedItem;
+  stacked.reward.washed = preview.offer;
+  return true;
+}
+
+export function drawStackedShop(rng: () => number = Math.random): boolean {
+  const reward = stacked?.reward;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.shop) return false;
+  reward.shop = drawDaoArts(stackedNextBoard(), stacked.owned, rng);
+  return true;
+}
+
+export function buyStackedDaoArt(id: string): boolean {
+  const reward = stacked?.reward;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.purchased
+    || !reward.shop?.includes(id) || stacked.owned.includes(id)) return false;
+  const price = daoArtShopPrice(stageIndex, id);
+  if (qi <= price) return false;
+  qi -= price;
+  reward.purchased = id;
+  learnDaoArt(stacked, id, stackedStageRule(stageIndex + 1).realmIndex);
   return true;
 }
 
 export function advanceStackedAfterReward(rng: () => number = Math.random): StageRule | null {
-  if (!stacked?.reward || runStatus !== 'REWARD') return null;
+  if (!stacked?.reward?.washed || runStatus !== 'REWARD') return null;
   if (stacked.reward.final) {
     stacked.reward = null;
     runStatus = 'ASCENDED';
     return currentRule();
   }
-  if (!stacked.reward.claimed) return null;
   stageIndex++;
   const rule = currentRule();
   board = activeRunRings(stacked.rings, rule.unlockedRings);
@@ -683,7 +735,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   const starting = stacked ? stackedInitialPower(stageIndex) : null;
   const initBase = starting?.base ?? BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
   const initMult = starting?.mult ?? BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
-  const timeline = buildTimeline(sim.logs, initBase, initMult);
+  const timeline = buildTimeline(sim.logs, initBase, initMult, stacked ? 2 : 1);
 
   const foeSim = simulateOpponentTurn(opponent, rng);
   playback = {
@@ -741,6 +793,7 @@ export interface PlaybackTickCallbacks {
   onBeat: (beat: Beat, ctx: BeatContext) => void;
   onAttackBuffered?: (attack: BufferedAttack, all: readonly BufferedAttack[]) => void;
   onLiveAttackUpdate?: (livePower: number, base: number, mult: number, attackCount: number, highlights: Readonly<RunHighlights>) => void;
+  onOrbitSettled?: () => void;
   onPlayerClimaxStart?: (attacks: readonly BufferedAttack[], totalQi: number, highlights: Readonly<RunHighlights>) => void;
   onPlayerSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number, highlights: Readonly<RunHighlights>, strike: PlayerStrikeResult) => void;
   onFoeClimaxStart?: (foeSim: OpponentTurnSim, foe: OpponentProfile) => void;
@@ -777,7 +830,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
 
     for (const track of tl.pulses) {
       for (const mv of track.moves) {
-        if (Math.abs(playback.clock - (mv.t + 1)) < 0.22) {
+        if (Math.abs(playback.clock - (mv.t + (mv.duration ?? 1))) < 0.22) {
           if (mv.to.ring >= rule.lockedRings && !board[mv.to.ring].slots[mv.to.slot]) {
             cb.onEmptyConduit(mv.to.ring, mv.to.slot);
           }
@@ -859,16 +912,17 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       }
       cb.onLiveAttackUpdate?.(tl.totalQi, playback.baseQi, playback.mult, playback.bufferedAttacks.length, hl);
 
-      if (tl.totalQi === 0) {
-        playback.phase = 'PLAYER_SALVO';
-        playback.phaseTimer = 0;
-        return;
+      if (stacked) {
+        playback.phase = 'ORBIT_SETTLE';
+        playback.phaseTimer = 0.58;
+        cb.onOrbitSettled?.();
+      } else {
+        startPlayerClimax(playback, cb);
       }
-      // 阶段 1：玩家先攻魔修（漫画分镜按实际触发招数、暴击/分光/升维特效与伤害档位动态生成）
-      playback.phase = 'PLAYER_CLIMAX';
-      playback.phaseTimer = hl.powerTier === 'mythic' ? 1.18 : hl.powerTier === 'mega' ? 1.02 : hl.powerTier === 'strong' ? 0.88 : 0.68;
-      cb.onPlayerClimaxStart?.(playback.bufferedAttacks, tl.totalQi, hl);
     }
+  } else if (playback.phase === 'ORBIT_SETTLE') {
+    playback.phaseTimer -= dt;
+    if (playback.phaseTimer <= 0) startPlayerClimax(playback, cb);
   } else if (playback.phase === 'PLAYER_CLIMAX') {
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
@@ -952,8 +1006,9 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           if (stacked) {
             const final = stageIndex === TOTAL_STAGES - 1;
             stacked.reward = {
-              choices: final ? [] : drawRingItems(stackedNextBoard(), stacked.owned, rng), claimed: null,
               washOffers: drawWashOffers(stageIndex, rng), washed: null, final,
+              draft: { offerId: null, target: null, artId: stacked.inspectedItem ?? stacked.owned[0] ?? null },
+              shop: null, purchased: null,
             };
           } else {
             pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
@@ -968,6 +1023,19 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       }
     }
   }
+}
+
+function startPlayerClimax(pb: Playback, cb: PlaybackTickCallbacks): void {
+  const total = pb.timeline.totalQi;
+  if (total === 0) {
+    pb.phase = 'PLAYER_SALVO';
+    pb.phaseTimer = 0;
+    return;
+  }
+  const tier = pb.highlights.powerTier;
+  pb.phase = 'PLAYER_CLIMAX';
+  pb.phaseTimer = tier === 'mythic' ? 1.18 : tier === 'mega' ? 1.02 : tier === 'strong' ? 0.88 : 0.68;
+  cb.onPlayerClimaxStart?.(pb.bufferedAttacks, total, pb.highlights);
 }
 
 export function getSlotPaths(ref: SlotRef, previewCard: DaoRhyme | null): PathLink[] {

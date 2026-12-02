@@ -15,6 +15,7 @@ export type MoveKind = 'step' | 'ascend' | 'jump' | 'reverse' | 'split';
 
 export interface PulseMove {
   t: number;
+  duration?: number;
   from: SlotRef;
   to: SlotRef;
   kind: MoveKind;
@@ -96,6 +97,7 @@ export function buildTimeline(
   logs: SimulationLogEntry[],
   initialBaseQi: number = BOARD.initialBaseQi,
   initialMultiplier: number = BOARD.initialMultiplier,
+  branchTimeScale = 1,
 ): Timeline {
   const tracks = new Map<string, PulseTrack>();
   const clocks = new Map<string, number>();
@@ -263,9 +265,26 @@ export function buildTimeline(
   }
 
   let maxT = 0;
+  const toPlaybackTime = new Map<string, (t: number) => number>();
   for (const track of tracks.values()) {
-    maxT = Math.max(maxT, clocks.get(track.id) ?? 0, track.end?.t ?? 0);
+    const birth = track.birth;
+    const parentClock = track.parentId ? toPlaybackTime.get(track.parentId) : undefined;
+    const offset = parentClock?.(birth) ?? birth;
+    const rate = track.parentId ? branchTimeScale : 1;
+    const time = (t: number) => offset + (t - birth) * rate;
+    toPlaybackTime.set(track.id, time);
+    if (rate !== 1 || offset !== birth) {
+      track.birth = offset;
+      for (const move of track.moves) {
+        move.t = time(move.t);
+        move.duration = rate;
+      }
+      for (const power of track.power) power.t = time(power.t);
+      if (track.end) track.end.t = time(track.end.t);
+    }
+    maxT = Math.max(maxT, time(clocks.get(track.id) ?? birth), track.end?.t ?? 0);
   }
+  for (const beat of beats) beat.t = toPlaybackTime.get(beat.pulseId)?.(beat.t) ?? beat.t;
   beats.sort((a, b) => a.t - b.t || a.seq - b.seq);
   return { pulses: [...tracks.values()], beats, maxT, totalQi, releaseCount, tickLimited };
 }
@@ -281,11 +300,12 @@ export function pulseStateAt(
   let move: PulseMove | null = null;
   let progress = 0;
   for (const m of track.moves) {
-    if (m.t + 1 <= u) {
+    const duration = m.duration ?? 1;
+    if (m.t + duration <= u) {
       at = m.to;
     } else if (m.t <= u) {
       move = m;
-      progress = u - m.t;
+      progress = (u - m.t) / duration;
       break;
     } else {
       break;

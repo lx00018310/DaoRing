@@ -8,12 +8,14 @@ import {
   currentRule,
   getBattleState,
   inspectStackedItem,
+  isStackedWashing,
   placeSelectedOnSlot,
   recallSlotToHand,
   setCameraTarget,
   setHoveredSlot,
   setInspectedSlot,
   setStackedLayer,
+  setStackedWashDraft,
   type Pt,
 } from './state';
 import type { SlotRef } from './timeline';
@@ -25,6 +27,7 @@ export interface InputCallbacks {
   onRenderHand: () => void;
   onHint: (html: string) => void;
   onToast: (msg: string) => void;
+  onWashTarget: () => void;
 }
 
 export function stageToWorld(sx: number, sy: number): Pt {
@@ -141,7 +144,8 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
 
   canvas.addEventListener('click', (e) => {
     const st = getBattleState();
-    if (dragMoved || st.playback || st.runStatus !== 'PLAYING') return;
+    const washing = isStackedWashing();
+    if (dragMoved || st.playback || (st.runStatus !== 'PLAYING' && !washing)) return;
     const p = toCanvas(e);
     const hit = hitTest(p.x, p.y);
     if (!hit) {
@@ -149,6 +153,14 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       return;
     }
     if (st.stacked) {
+      if (washing) {
+        if (setStackedWashDraft({ target: hit })) {
+          setInspectedSlot(hit);
+          cb.onRenderHand();
+          cb.onWashTarget();
+        }
+        return;
+      }
       inspectStackedItem(null);
       if (setStackedLayer(hit.ring)) cb.onRenderHand();
       setInspectedSlot(hit);

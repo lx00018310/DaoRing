@@ -371,15 +371,15 @@ export function simulateBoardTick(
         case 'CHAIN_SPLIT': {
           const guaranteed = params.guaranteedSplits ?? 0;
           const extraChance = Math.min(0.95, (params.extraSplitChance ?? 0) + (tMods.extraSplitChanceBonus ?? 0));
-          const extra = rng() < extraChance ? 1 : 0;
+          const extra = !continuous && rng() < extraChance ? 1 : 0;
           const splitCount = guaranteed + extra;
           const spawnedIds: string[] = [];
           const spawnedSlots: number[] = [];
           const spawnedRings: number[] = [];
           const spawnedPower = fullCycle
             ? {
-                baseQi: Math.max(10, Math.round(pulse.baseQi * 0.5)),
-                multiplier: Math.max(1, Number((pulse.multiplier * 0.65).toFixed(2))),
+                baseQi: Math.max(10, Math.round(pulse.baseQi * (continuous ? 0.36 + (node.level - 1) * 0.032 : 0.5))),
+                multiplier: Math.max(1, Number((pulse.multiplier * (continuous ? 0.55 : 0.65)).toFixed(2))),
               }
             : { baseQi: pulse.baseQi, multiplier: pulse.multiplier };
           for (let i = 0; i < splitCount; i += 1) {
@@ -399,7 +399,7 @@ export function simulateBoardTick(
               ringIdx: targetRing,
               slotIdx: sIdx,
               ...(continuous && { stepsInCurrentRing: sIdx, jumpCount: pulse.jumpCount + targetRing - pulse.ringIdx }),
-              ttl: fullCycle ? Math.min(pulse.ttl, 5) : pulse.ttl,
+              ttl: fullCycle ? Math.min(pulse.ttl, continuous ? ring.maxSlots : 5) : pulse.ttl,
             };
             activeQueue.push(clone);
             totalSpawned += 1;
@@ -407,7 +407,8 @@ export function simulateBoardTick(
             spawnedSlots.push(sIdx);
             spawnedRings.push(targetRing);
           }
-          log(pulse, 'CHAIN_SPLIT', `${node.name} · 分裂${spawnedIds.length}股（额外${(extraChance * 100).toFixed(0)}%）`, {
+          log(pulse, 'CHAIN_SPLIT', continuous ? `${node.name} · 分出一道半速余光`
+            : `${node.name} · 分裂${spawnedIds.length}股（额外${(extraChance * 100).toFixed(0)}%）`, {
             spawnedPulseIds: spawnedIds,
             spawnedSlots,
             ...(continuous && { spawnedRings, sourceRing: pulse.ringIdx, effectName: node.name }),
