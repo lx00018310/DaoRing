@@ -208,7 +208,7 @@ export function simulateOpponentTurn(
   opponent: OpponentProfile,
   rng: () => number = Math.random,
 ): OpponentTurnSim {
-  const sim = opponent.stacked ? simulateStackedRings(opponent.board, opponent.stacked.items, opponent.stacked.stage) : simulateBoardTick(opponent.board, rng, {
+  const sim = opponent.stacked ? simulateStackedRings(opponent.board, opponent.stacked.items, opponent.stacked.stage, rng) : simulateBoardTick(opponent.board, rng, {
     fullCycleMode: true,
     treasureMods: opponent.evaluation.modifiers,
   });
@@ -244,11 +244,11 @@ export function simulateOpponentTurn(
 
 export function generateStackedOpponent(stage: number, rng: () => number): OpponentProfile {
   const rule = stackedStageRule(stage);
-  const board = activeRunRings(createRunRings(rng), rule.realmIndex);
+  const board = activeRunRings(createRunRings(rng), rule.unlockedRings);
   const isHighRollBoss = stage >= 3 && rng() < 0.2;
   const possibleItems = forecastRingItems(board, RING_ITEMS.map(item => item.id));
   const items = shuffle(possibleItems.map(match => match.item.id), rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
-  const simulation = simulateStackedRings(board, items, stage);
+  const simulation = simulateStackedRings(board, items, stage, () => 0.48);
   const rawPower = Math.max(18, simulation.turnQiGenerated);
   const target = rule.foePowerTarget;
   const estimatedPower = Math.round(Math.min(target * 0.64, Math.max(target * 0.27, rawPower * 0.65)));

@@ -7,6 +7,7 @@ import { sfx } from './sfx';
 import {
   currentRule,
   getBattleState,
+  inspectStackedItem,
   placeSelectedOnSlot,
   recallSlotToHand,
   setCameraTarget,
@@ -38,13 +39,14 @@ export function hitTest(sx: number, sy: number): SlotRef | null {
   const stacked = getBattleState().stacked;
   const wp = stageToWorld(sx, sy);
   let best: { ref: SlotRef; dist: number } | null = null;
-  const start = stacked?.layer ?? rule.lockedRings;
-  const end = stacked ? start + 1 : rule.unlockedRings;
+  const start = rule.lockedRings;
+  const end = rule.unlockedRings;
   for (let r = start; r < end; r++) {
     for (let s = 0; s < SLOTS_PER_RING; s++) {
       const p = slotPos(r, s);
-      const d = Math.hypot(wp.x - p.x, wp.y - (p.y - 14));
-      if (d <= 32 && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
+      const condensed = stacked && r !== stacked.layer;
+      const d = Math.hypot(wp.x - p.x, wp.y - (p.y - (condensed ? 0 : 16)));
+      if (d <= (condensed ? 7 : 25) && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
     }
   }
   return best ? best.ref : null;
@@ -61,6 +63,14 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
   let dragMoved = false;
   let dragLastX = 0;
   let lastLayerWheel = -Infinity;
+  let lastHoverKey = '';
+
+  function showStackedRune(hit: SlotRef): void {
+    const rune = getBattleState().board[hit.ring].slots[hit.slot];
+    cb.onHint(rune?.suit
+      ? `第 ${hit.ring + 1} 环 · ${hit.slot + 1}眼 · ${SUITS[rune.suit].mark} ${SUITS[rune.suit].name}纹·${rune.name} · ${describeStackedDao(rune)}`
+      : `第 ${hit.ring + 1} 环 · ${hit.slot + 1}眼 · 顺传`);
+  }
 
   const toCanvas = (e: MouseEvent): Pt => {
     const rect = canvas.getBoundingClientRect();
@@ -87,6 +97,15 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
     }
     const p = toCanvas(e);
     const hit = hitTest(p.x, p.y);
+    const state = getBattleState();
+    if (state.stacked && !state.playback) {
+      const key = hit ? `${hit.ring}:${hit.slot}` : '';
+      if (hit && key !== lastHoverKey) {
+        inspectStackedItem(null);
+        showStackedRune(hit);
+      }
+      lastHoverKey = key;
+    }
     setHoveredSlot(hit);
     canvas.style.cursor = hit ? 'pointer' : cam.zoom > 1.04 ? 'grab' : 'default';
   });
@@ -130,11 +149,10 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       return;
     }
     if (st.stacked) {
-      const rune = st.board[hit.ring].slots[hit.slot];
+      inspectStackedItem(null);
+      if (setStackedLayer(hit.ring)) cb.onRenderHand();
       setInspectedSlot(hit);
-      cb.onHint(rune?.suit
-        ? `第 ${hit.ring + 1} 层 · ${hit.slot + 1}眼 · ${SUITS[rune.suit].mark} ${SUITS[rune.suit].name}纹·${rune.name} · ${describeStackedDao(rune, st.stageIndex, hit.ring)}`
-        : `第 ${hit.ring + 1} 层 · ${hit.slot + 1}眼 · 空眼顺传`);
+      showStackedRune(hit);
       return;
     }
     if (isRingLocked(st.stageIndex, hit.ring)) {

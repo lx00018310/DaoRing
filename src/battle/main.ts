@@ -87,7 +87,7 @@ function onRunClick(): void {
   resetLiveAttackHud();
   hideMangaClimax();
   updateHud(pb.baseQi, pb.mult, 0);
-  setHint('诸环归一 · 气束顺行，九眼触发的招式收束后齐射。');
+  setHint('诸环归一 · 主光晕逐环顺跑，招式在最后一环收束后齐射。');
   sfx.chime(2);
 }
 
@@ -171,8 +171,10 @@ function loop(now: number): void {
     onBeat: (beat, bctx) => {
       handleBeatVisual(beat, bctx, playHeroCutIn);
       if (beat.effectName && beat.sourceRing !== undefined) {
-        setHint(`${beat.at.slot + 1}眼 · 第${beat.sourceRing + 1}层 · ${beat.effectName} ${beat.text}`);
-        $('stack-guard').textContent = `本轮护盾 ${getBattleState().playback?.shownGuard ?? 0}`;
+        setHint(`第${beat.sourceRing + 1}环 · ${beat.at.slot + 1}眼 · ${beat.effectName} ${beat.text}`);
+        const st = getBattleState();
+        $('stack-guard').textContent = `本轮护盾 ${st.playback?.shownGuard ?? 0}`;
+        $('window-tip').textContent = `第 ${(st.playback?.activeAnimRing ?? 0) + 1} / ${st.board.length} 环 · 走满后齐射`;
       }
     },
     onAttackBuffered: (_att, all) => {
@@ -214,7 +216,7 @@ function loop(now: number): void {
         openEndModal(true, startNewRun);
       } else if (outcome === 'REWARD') {
         sfx.win();
-        openRewardModal();
+        openRewardModal(startNewRun);
       } else if (outcome === 'FALLEN') {
         sfx.fail();
         openEndModal(false, startNewRun);

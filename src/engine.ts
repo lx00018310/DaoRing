@@ -16,6 +16,7 @@ import {
 } from './config';
 import type {
   DaoCategory,
+  DaoRhyme,
   EnergyPulse,
   GameState,
   RelicModifiers,
@@ -35,6 +36,12 @@ export interface SimulationOptions {
   fullCycleMode?: boolean;
   /** 天材地宝与双层组合汇总加成（玩家与对称魔修共享） */
   treasureMods?: TreasureModifiers;
+  /** 主光晕走满每环，升维不跳眼，逆流只回气。 */
+  continuousRings?: boolean;
+  onMainRune?: (
+    pulse: EnergyPulse, node: DaoRhyme,
+    emit: (action: string, detail: string, fields?: Partial<SimulationLogEntry>) => void,
+  ) => void;
 }
 
 /** 汇总所装配灵宝的加成系数 */
@@ -124,7 +131,8 @@ export function simulateBoardTick(
   };
 
   const fullCycle = !!options.fullCycleMode;
-  const maxPulsesLimit = fullCycle ? 10 : BOARD.maxPulses;
+  const continuous = !!options.continuousRings;
+  const maxPulsesLimit = fullCycle ? continuous ? unlockedPulseBudget(board) : 10 : BOARD.maxPulses;
   const unlockedRings = board.filter((r) => r.unlocked).length;
   const initPulse = makeInitialPulse(relicMods, trib);
   if (tMods.initialBaseQiBonus) initPulse.baseQi += tMods.initialBaseQiBonus;
@@ -162,7 +170,7 @@ export function simulateBoardTick(
         log(pulse, 'SYNERGY', `【道法连携·聚气生锋】连续增幅，倍率+0.3→${pulse.multiplier.toFixed(2)}`, {
           multiplierDelta: 0.3,
         });
-      } else if (pulse.lastCategory === 'CONDUCT' && node.category === 'CONDUCT') {
+      } else if ((!continuous || pulse.id === 'P0') && pulse.lastCategory === 'CONDUCT' && node.category === 'CONDUCT') {
         pulse.ttl += 1;
         log(pulse, 'SYNERGY', `【道法连携·虚空借道】连续传导，TTL+1→${pulse.ttl}`, { ttlDelta: 1 });
       }
@@ -201,7 +209,7 @@ export function simulateBoardTick(
             pulse,
             'RELEASE',
             `${node.name}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
-            { qiDelta: qi },
+            { qiDelta: qi, ...(continuous && { sourceRing: pulse.ringIdx, configId: node.configId, effectName: node.name }) },
           );
           if (fullCycle) break; // 全环模式下释放后继续走完本环并升维
           continue; // 经典模式能量束终结
@@ -257,6 +265,15 @@ export function simulateBoardTick(
         // ---- 传导类 ----
         case 'FORCE_JUMP': {
           pulse.baseQi += params.baseQiBonus ?? 0;
+          if (continuous) {
+            const gain = Math.min(1.25, (params.jumpMultFactor ?? 1) - 0.85);
+            pulse.multiplier += gain;
+            log(pulse, 'AMPLIFY', '升维蓄势', {
+              baseQiDelta: params.baseQiBonus, multiplierDelta: gain,
+              sourceRing: pulse.ringIdx, effectName: '升维蓄势', configId: node.configId,
+            });
+            break;
+          }
           const jumpChance = Math.min(0.95, (params.jumpChance ?? 1) + (tMods.jumpChanceBonus ?? 0));
           const jumpMult = (params.jumpMultFactor ?? 1) + (tMods.jumpMultBonus ?? 0);
           const canJump = pulse.ringIdx + 1 < unlockedRings;
@@ -320,6 +337,14 @@ export function simulateBoardTick(
           break;
         }
         case 'REVERSE_FLOW': {
+          if (continuous) {
+            const added = 6 + node.level * 4;
+            pulse.baseQi += added;
+            log(pulse, 'AMPLIFY', '逆流回气', {
+              baseQiDelta: added, sourceRing: pulse.ringIdx, effectName: '逆流回气', configId: node.configId,
+            });
+            break;
+          }
           if (
             pulse.ringIdx > 0 &&
             pulse.reverseCount < (params.maxTriggers ?? 0) &&
@@ -350,6 +375,7 @@ export function simulateBoardTick(
           const splitCount = guaranteed + extra;
           const spawnedIds: string[] = [];
           const spawnedSlots: number[] = [];
+          const spawnedRings: number[] = [];
           const spawnedPower = fullCycle
             ? {
                 baseQi: Math.max(10, Math.round(pulse.baseQi * 0.5)),
@@ -357,27 +383,34 @@ export function simulateBoardTick(
               }
             : { baseQi: pulse.baseQi, multiplier: pulse.multiplier };
           for (let i = 0; i < splitCount; i += 1) {
-            if (totalSpawned >= maxPulsesLimit) {
+            if (totalSpawned >= maxPulsesLimit || (continuous && pulse.id !== 'P0')) {
               log(pulse, 'SPLIT_LIMIT', `衍生能量已达上限 ${maxPulsesLimit}，停止分裂`);
               break;
             }
-            const sIdx = (pulse.slotIdx + 1 + i) % ring.maxSlots;
+            const offset = 1 + i;
+            const targetRing = continuous ? pulse.ringIdx + Math.floor((pulse.slotIdx + offset) / ring.maxSlots) : pulse.ringIdx;
+            if (continuous && targetRing >= unlockedRings) break;
+            const sIdx = (pulse.slotIdx + offset) % ring.maxSlots;
             const cloneId = `P${totalSpawned}`;
             const clone: EnergyPulse = {
               ...pulse,
               ...spawnedPower,
               id: cloneId,
+              ringIdx: targetRing,
               slotIdx: sIdx,
+              ...(continuous && { stepsInCurrentRing: sIdx, jumpCount: pulse.jumpCount + targetRing - pulse.ringIdx }),
               ttl: fullCycle ? Math.min(pulse.ttl, 5) : pulse.ttl,
             };
             activeQueue.push(clone);
             totalSpawned += 1;
             spawnedIds.push(cloneId);
             spawnedSlots.push(sIdx);
+            spawnedRings.push(targetRing);
           }
           log(pulse, 'CHAIN_SPLIT', `${node.name} · 分裂${spawnedIds.length}股（额外${(extraChance * 100).toFixed(0)}%）`, {
             spawnedPulseIds: spawnedIds,
             spawnedSlots,
+            ...(continuous && { spawnedRings, sourceRing: pulse.ringIdx, effectName: node.name }),
             spawnedPower,
           });
           break;
@@ -385,6 +418,15 @@ export function simulateBoardTick(
       }
 
       pulse.lastCategory = node.category;
+      if (options.onMainRune && pulse.id === 'P0') {
+        options.onMainRune(pulse, node, (action, detail, fields) => {
+          if (action === 'RELEASE') {
+            turnQiGenerated += fields?.qiDelta ?? 0;
+            releasedCount++;
+          }
+          log(pulse, action, detail, fields);
+        });
+      }
     }
 
     // ---------- 步骤 B：步数寿命衰减 ----------
@@ -466,6 +508,10 @@ export function simulateBoardTick(
   }
 
   return { turnQiGenerated, logs, totalSpawned, releasedCount, expiredCount };
+}
+
+function unlockedPulseBudget(board: readonly RingTrack[]): number {
+  return Math.min(25, 5 + 2 * board.filter(ring => ring.unlocked).length);
 }
 
 /** 本轮应付真气。免费次数存在时，预告与扣费均为零。 */

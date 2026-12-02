@@ -231,7 +231,6 @@ export interface SimulationLogEntry {
   effectName?: string;
   configId?: string;
   guardDelta?: number;
-  phaseOffset?: number;
 
   // V3 结构化字段供演出与分析回溯
   fromRing?: number;
@@ -240,6 +239,7 @@ export interface SimulationLogEntry {
   toSlot?: number;
   spawnedPulseIds?: string[];
   spawnedSlots?: number[];
+  spawnedRings?: number[];
   spawnedPower?: Pick<EnergyPulse, 'baseQi' | 'multiplier'>;
   baseQiDelta?: number;
   multiplierDelta?: number;

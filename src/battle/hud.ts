@@ -210,7 +210,8 @@ ${t.description}`
   const guardHud = $('stack-guard');
   guardHud.hidden = !st.stacked;
   if (st.stacked) {
-    $('window-tip').textContent = st.playback ? '诸环归一 · 九眼走完后齐射' : '滚轮或层签切环 · 先攻吸纳实际伤害的 35%';
+    $('window-tip').textContent = st.playback ? `第 ${st.playback.activeAnimRing + 1} / ${rule.activeRingCount} 环 · 走满后齐射`
+      : `${rule.activeRingCount}环 · ${rule.activeRingCount * SLOTS_PER_RING}眼 · 悬停道具查看路径`;
     guardHud.textContent = st.playback ? `本轮护盾 ${formatQi(st.playback.shownGuard ?? 0)}`
       : (coreDescription(rule.realmIndex) || '山川星月只记花色 · 道具借阵发招');
   }
@@ -370,13 +371,17 @@ export function openSpyModal(): void {
 }
 
 /** 战后一体化弹窗：上半区「免费杀人夺宝」（选 1 件魔修天材地宝 + 4~5 枚魔修道韵），下半区「修为坊市压血加购」（可选） */
-export function openRewardModal(): void {
+export function openRewardModal(onRestart: () => void): void {
   const modalEl = $('modal');
   if (getBattleState().stacked) {
     showStackedReward(modalEl, () => {
       const next = advanceStackedAfterReward();
       if (!next) return;
       sfx.win();
+      if (getBattleState().runStatus === 'ASCENDED') {
+        openEndModal(true, onRestart);
+        return;
+      }
       modalEl.hidden = true;
       $<HTMLSelectElement>('jump-stage').value = String(next.stageIndex);
       const power = stackedInitialPower(next.stageIndex);

@@ -8,7 +8,7 @@ import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
 import { currentRule, getBattleState, getSlotPaths, isStackedBattle, slotKey, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
 import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult } from './opponent';
-import type { Beat } from './timeline';
+import type { Beat, SlotRef } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 import { forecastRingItems, SUITS } from './stackedRings';
 
@@ -17,7 +17,11 @@ export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, S
 
 const RUNES = '乾坤震巽坎离艮兑太虚周天剑气分光升维破妄归宗无极青竹雷劫'.split('');
 const STACK_RADIUS = 236;
+const PREP_CENTER_Y = 424;
 let stackOverlap = 0;
+let stackRingCount = 1;
+let previewTraceKey = '';
+let previewTraceStarted = 0;
 
 type CalloutStyle = 'num' | 'split' | 'jump' | 'reverse' | 'crit' | 'sword' | 'burst';
 
@@ -31,6 +35,7 @@ interface FloatCallout {
   style: CalloutStyle;
   life: number;
   max: number;
+  distinct?: boolean;
 }
 
 interface SwordVolley {
@@ -109,6 +114,7 @@ let shake = 0;
 let heroCastGlow = 0;
 let heroCastTier: 0 | 1 | 2 | 3 = 0;
 let screenFlash = 0;
+let lastOrbitChime = -1;
 let slowmoTimer = 0;
 let slowmoFactor = 1.0;
 let riseTimer = 0;
@@ -127,7 +133,7 @@ const callouts: FloatCallout[] = [];
 
 /** 飘字去重合并与上限保护：防止分光多束瞬间在同一阵眼叠出重影并拖慢渲染 */
 function pushCallout(item: FloatCallout): void {
-  for (let i = callouts.length - 1; i >= 0; i--) {
+  for (let i = item.distinct ? -1 : callouts.length - 1; i >= 0; i--) {
     const prev = callouts[i];
     if (
       prev.style === item.style &&
@@ -140,12 +146,24 @@ function pushCallout(item: FloatCallout): void {
     }
   }
   callouts.push(item);
-  if (callouts.length > 14) callouts.shift();
+  if (callouts.length > (item.distinct ? 23 : 14)) callouts.shift();
 }
 const volleys: SwordVolley[] = [];
 const ripples: PulseRipple[] = [];
 const bolts: Lightning[] = [];
 const beams: AscendBeam[] = [];
+const orbitSparks: { x: number; y: number; vx: number; vy: number; life: number; color: string }[] = [];
+
+function spawnOrbitBurst(p: Pt, color: string, streak: number): void {
+  const intensity = Math.min(1, streak / 18);
+  const count = 7 + Math.floor(intensity * 7);
+  for (let i = 0; i < count; i++) {
+    const a = (i + Math.random() * 0.5) * Math.PI * 2 / count;
+    const speed = 70 + Math.random() * (120 + intensity * 90);
+    orbitSparks.push({ ...p, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed * 0.68 - 32, life: 0.18 + Math.random() * 0.26, color });
+  }
+  if (orbitSparks.length > 170) orbitSparks.splice(0, orbitSparks.length - 170);
+}
 const motes = Array.from({ length: 48 }, (_, i) => ({
   x: Math.random() * STAGE_W,
   y: Math.random() * STAGE_H,
@@ -165,6 +183,8 @@ export function initRenderer(canvas: HTMLCanvasElement): void {
 export function clearVisualEffects(): void {
   nodeFlash.clear();
   emptyConduitSpark.clear();
+  orbitSparks.length = 0;
+  lastOrbitChime = -1;
 }
 
 export function sparkEmptyConduit(ring: number, slot: number): void {
@@ -194,9 +214,10 @@ export function slotAngle(slot: number): number {
 
 export function ringPointAtAngle(ring: number, angle: number): Pt {
   if (isStackedBattle()) {
+    const radius = stackedRadius(ring);
     return {
-      x: RING_CX + Math.cos(angle) * STACK_RADIUS,
-      y: stackedRingY(ring) + Math.sin(angle) * STACK_RADIUS * RING_RATIO,
+      x: RING_CX + Math.cos(angle) * radius,
+      y: stackedCenterY() + Math.sin(angle) * radius * stackedAspect(),
     };
   }
   const rule = currentRule();
@@ -212,8 +233,18 @@ export function ringPointAtAngle(ring: number, angle: number): Pt {
   };
 }
 
-function stackedRingY(ring: number): number {
-  return RING_CY + 12 - ring * 20 * (1 - stackOverlap);
+function stackedCenterY(): number {
+  return PREP_CENTER_Y + (RING_CY + 12 - PREP_CENTER_Y) * stackOverlap;
+}
+
+function stackedRadius(ring: number): number {
+  const otherRings = Math.max(0, stackRingCount - 1);
+  const radius = 115 - otherRings * 4.3 + ring * (28 - otherRings * 0.96);
+  return radius + (STACK_RADIUS - radius) * stackOverlap;
+}
+
+function stackedAspect(): number {
+  return 1 + (RING_RATIO - 1) * stackOverlap;
 }
 
 export function slotPos(ring: number, slot: number): Pt {
@@ -337,7 +368,18 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     heroCastGlow = Math.max(heroCastGlow, 0.55);
     heroCastTier = rt.tier;
 
-    sfx.chime(isSword ? 3 : 4);
+    const stacked = isStackedBattle();
+    if (!stacked || time - lastOrbitChime >= 0.066) {
+      lastOrbitChime = time;
+      sfx.chime((isSword ? 3 : 4) + (stacked ? Math.min(5, Math.floor(streak / 4)) : 0));
+    }
+    if (stacked) {
+      spawnOrbitBurst(p, isSword ? '#b4ffdf' : '#ffc175', streak);
+      if (streak % 5 === 0) {
+        screenFlash = Math.max(screenFlash, 0.15);
+        shake = Math.max(shake, Math.min(8, 3 + streak / 6));
+      }
+    }
     beams.push({ x: p.x, y: p.y, life: 0.48, max: 0.48, rgb: isSword ? '118,255,232' : '255,154,84' });
     ripples.push({ x: p.x, y: p.y, r: 10, maxR: 92, life: 0.42, max: 0.42, rgb: isSword ? '118,255,232' : '255,154,84' });
 
@@ -354,7 +396,11 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
       max: 0.92,
     });
     if (qiText) {
-      pushCallout({ x: p.x, y: p.y - 24, vy: 44, text: qiText, color: '#ffe89a', size: 24, style: 'num', life: 0.92, max: 0.92 });
+      pushCallout({
+        x: p.x + (stacked ? (streak % 3 - 1) * 17 : 0), y: p.y - 21 - (stacked ? streak % 4 * 9 : 0),
+        vy: 52, text: qiText, color: '#ffe89a', size: stacked ? 24 + Math.min(13, streak) : 24,
+        style: 'num', life: 0.74, max: 0.74, distinct: stacked,
+      });
     }
     void onHeroCutIn;
   } else {
@@ -591,7 +637,9 @@ export function fireFoeSalvo(foeSim: OpponentTurnSim, strike: FoeStrikeResult): 
 }
 
 export function updateVisuals(dt: number): void {
-  const target = getBattleState().playback?.slotSources ? 1 : 0;
+  const st = getBattleState();
+  if (st.stacked) stackRingCount = st.board.length;
+  const target = st.stacked && st.playback ? 1 : 0;
   stackOverlap += (target - stackOverlap) * Math.min(1, dt * 13);
   time += dt;
   if (foeHit > 0) foeHit = Math.max(0, foeHit - dt * 3.8);
@@ -624,6 +672,14 @@ export function updateVisuals(dt: number): void {
     callouts[i].life -= dt;
     callouts[i].y -= callouts[i].vy * dt;
     if (callouts[i].life <= 0) callouts.splice(i, 1);
+  }
+  for (let i = orbitSparks.length - 1; i >= 0; i--) {
+    const spark = orbitSparks[i];
+    spark.life -= dt;
+    if (spark.life <= 0) { orbitSparks.splice(i, 1); continue; }
+    spark.x += spark.vx * dt;
+    spark.y += spark.vy * dt;
+    spark.vy += dt * 110;
   }
   for (let i = ripples.length - 1; i >= 0; i--) {
     const w = ripples[i];
@@ -658,7 +714,7 @@ function drawCondensedCore(c: CanvasRenderingContext2D): void {
   if (!rule.coreName) return;
 
   const cx = RING_CX;
-  const cy = RING_CY - 8 + Math.sin(time * 2.0) * 3;
+  const cy = (isStackedBattle() ? stackedCenterY() : RING_CY - 8) + Math.sin(time * 2.0) * 3;
   const pulseBoost = 1 + corePulse * 0.36;
   const r = 34 * pulseBoost;
 
@@ -720,10 +776,10 @@ function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
   const rule = currentRule();
   const st = getBattleState();
   if (st.stacked) {
-    const active = st.playback ? 0 : st.stacked.layer;
+    const active = st.playback ? st.playback.activeAnimRing : st.stacked.layer;
     for (let ring = 0; ring < st.board.length; ring++) {
       if (ring === active) continue;
-      if (stackOverlap < 0.98) drawStackedRing(c, ring, 0.2 * (1 - stackOverlap), false);
+      if (stackOverlap < 0.98) drawStackedRing(c, ring, 0.48 * (1 - stackOverlap), false);
     }
     drawStackedRing(c, active, 1, true);
     return;
@@ -795,23 +851,78 @@ function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
 function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: number, focused: boolean): void {
   c.save();
   c.globalAlpha = opacity;
-  for (const [radius, stroke, width] of [
-    [STACK_RADIUS, '#b6e4d5', 1.9],
-    [STACK_RADIUS + 10, '#507e78', 1.0],
-    [STACK_RADIUS - 11, '#426569', 1.0],
-  ] as const) {
+  const mainRadius = stackedRadius(ring);
+  const ornament = focused && stackOverlap > 0.97;
+  const offsets = ornament ? [
+    [0, '#b6e4d5', 1.9], [10, '#507e78', 1.0], [-11, '#426569', 1.0],
+  ] as const : [[0, focused ? '#c5e9db' : '#6f9caa', focused ? 2 : 1.2]] as const;
+  for (const [offset, stroke, width] of offsets) {
+    const radius = mainRadius + offset;
     c.strokeStyle = stroke;
     c.lineWidth = width;
     c.beginPath();
-    c.ellipse(RING_CX, stackedRingY(ring), radius, radius * RING_RATIO, 0, 0, Math.PI * 2);
+    c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, 0, Math.PI * 2);
     c.stroke();
   }
-  if (focused) {
+  if (ornament) {
     c.fillStyle = '#afc1a9';
     for (let i = 0; i < 54; i++) {
       const a = (i / 54) * Math.PI * 2;
-      c.fillRect(RING_CX + Math.cos(a) * (STACK_RADIUS + 16), stackedRingY(ring) + Math.sin(a) * (STACK_RADIUS + 17) * RING_RATIO, 1.4, 1.4);
+      c.fillRect(RING_CX + Math.cos(a) * (mainRadius + 16), stackedCenterY() + Math.sin(a) * (mainRadius + 17) * stackedAspect(), 1.4, 1.4);
     }
+  }
+  c.restore();
+}
+
+function drawStackedPreview(c: CanvasRenderingContext2D, refs: SlotRef[], key: string): void {
+  if (previewTraceKey !== key) {
+    previewTraceKey = key;
+    previewTraceStarted = time;
+  }
+  if (!refs.length) return;
+  const first = refs[0].ring * SLOTS_PER_RING + refs[0].slot;
+  const end = refs.at(-1)!;
+  const last = end.ring * SLOTS_PER_RING + end.slot;
+  const start = refs.length === 1 ? Math.max(0, first - 2) : first;
+  const revealed = Math.min(last, start + Math.floor((time - previewTraceStarted) * 50) + 1);
+  const step = Math.PI * 2 / SLOTS_PER_RING;
+  c.save();
+  for (const [through, stroke, width] of [
+    [last, '#b9a56588', 1.4],
+    [revealed, '#ffe09c', 3],
+  ] as const) {
+    c.strokeStyle = stroke;
+    c.lineWidth = width;
+    c.lineCap = 'round';
+    for (let index = start; index < through; index++) {
+      const ring = Math.floor(index / SLOTS_PER_RING);
+      const slot = index % SLOTS_PER_RING;
+      const radius = stackedRadius(ring);
+      c.beginPath();
+      c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, slotAngle(slot), slotAngle(slot) + step);
+      if (slot === SLOTS_PER_RING - 1) {
+        const next = slotPos(ring + 1, 0);
+        c.lineTo(next.x, next.y);
+      }
+      c.stroke();
+    }
+  }
+  for (const ref of refs) {
+    const reached = ref.ring * SLOTS_PER_RING + ref.slot <= revealed;
+    if (reached) {
+      c.strokeStyle = '#f9d4894d';
+      c.lineWidth = 2.6;
+      const radius = stackedRadius(ref.ring);
+      c.beginPath();
+      c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, 0, Math.PI * 2);
+      c.stroke();
+    }
+    const p = slotPos(ref.ring, ref.slot);
+    c.strokeStyle = reached ? '#ffeebd' : '#b9a565aa';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(p.x, p.y, ref === end ? 10 : 7, 0, Math.PI * 2);
+    c.stroke();
   }
   c.restore();
 }
@@ -877,7 +988,7 @@ function drawPreviewPaths(c: CanvasRenderingContext2D): void {
   c.restore();
 }
 
-function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null, match?: 'source' | 'fire'): void {
+function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null): void {
   const st = getBattleState();
   const p = slotPos(ring, slot);
   const key = slotKey(ring, slot);
@@ -892,13 +1003,6 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
     c.font = '700 12px "Noto Serif SC", serif';
     c.textAlign = 'center';
     c.fillText(String(slot + 1), 0, 29);
-    if (match) {
-      c.strokeStyle = match === 'fire' ? '#ffd782' : '#94efc9';
-      c.lineWidth = match === 'fire' ? 3 : 1.5;
-      c.beginPath();
-      c.ellipse(0, -23, 27, 26, 0, 0, Math.PI * 2);
-      c.stroke();
-    }
     c.restore();
   }
 
@@ -1197,7 +1301,8 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
   const rule = currentRule();
   const tNow = pb.clock;
   const tl = pb.timeline;
-  const speedNorm = Math.min(1, Math.max(0, (pb.currentSpeed - 2.6) / 10.9));
+  const stacked = isStackedBattle();
+  const speedNorm = Math.min(1, Math.max(0, (pb.currentSpeed - 2.6) / (stacked ? 9 + 2 * rule.activeRingCount : 10.9)));
   const stepAngle = (Math.PI * 2) / SLOTS_PER_RING;
 
   c.save();
@@ -1207,9 +1312,15 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
     if (drawnPulses >= 8) break;
     if (track.end && tNow > track.end.t + 0.16) continue;
 
+    const branchIndex = track.parentId ? Number(track.id.slice(1)) : 0;
+    const offset = stacked && branchIndex ? (branchIndex % 2 ? 1 : -1) * (11 + branchIndex % 4 * 4) * stackOverlap : 0;
+    const pointOnRing = (ring: number, angle: number) => {
+      const p = ringPointAtAngle(ring, angle);
+      return offset ? { x: p.x + Math.cos(angle) * offset, y: p.y + Math.sin(angle) * offset * RING_RATIO } : p;
+    };
     let activeRing = track.start.ring;
     let curAngle = slotAngle(track.start.slot);
-    let pos = ringPointAtAngle(activeRing, curAngle);
+    let pos = pointOnRing(activeRing, curAngle);
     let moveKind = 'step';
     let onRingStream = activeRing >= rule.lockedRings;
 
@@ -1217,7 +1328,7 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
       if (tNow >= mv.t && tNow <= mv.t + 1) {
         const u = tNow - mv.t;
         moveKind = mv.kind;
-        if (mv.from.ring === mv.to.ring && mv.from.ring >= rule.lockedRings) {
+        if ((mv.from.ring === mv.to.ring || stacked) && mv.from.ring >= rule.lockedRings) {
           // 同环顺滑弧线传导：严格贴合圆环椭圆，绝不跳动
           activeRing = mv.from.ring;
           const a0 = slotAngle(mv.from.slot);
@@ -1225,7 +1336,7 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
           let da = ((a1 - a0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
           if (da < 0.001) da = stepAngle;
           curAngle = a0 + da * u;
-          pos = ringPointAtAngle(activeRing, curAngle);
+          pos = pointOnRing(activeRing, curAngle);
           onRingStream = true;
         } else if (mv.from.ring >= rule.lockedRings && mv.to.ring >= rule.lockedRings) {
           // 跨环平滑螺旋过渡（升维 / 逆流）
@@ -1257,12 +1368,12 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
       } else if (tNow > mv.t + 1) {
         activeRing = mv.to.ring;
         curAngle = slotAngle(mv.to.slot);
-        pos = ringPointAtAngle(activeRing, curAngle);
+        pos = pointOnRing(activeRing, curAngle);
         onRingStream = activeRing >= rule.lockedRings;
       }
     }
 
-    const rgb = moveKind === 'jump' || moveKind === 'ascend'
+    const rgb = stacked && branchIndex ? (branchIndex % 2 ? '121,233,255' : '222,154,255') : moveKind === 'jump' || moveKind === 'ascend'
       ? '255,224,110'
       : moveKind === 'split'
         ? '108,242,255'
@@ -1281,7 +1392,7 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
       const segs = 12;
       const pts: Pt[] = [];
       for (let i = 0; i <= segs; i++) {
-        pts.push(ringPointAtAngle(activeRing, curAngle - arcSpan * (1 - i / segs)));
+        pts.push(pointOnRing(activeRing, curAngle - arcSpan * (1 - i / segs)));
       }
       const tail = pts[0];
       const head = pts[pts.length - 1];
@@ -1536,20 +1647,30 @@ export function render(): void {
 
   const nodes: { r: number; s: number; y: number; node: DaoRhyme | null }[] = [];
   if (st.stacked) {
-    const match = !st.playback && st.stacked.inspectedItem
-      ? forecastRingItems(st.board, [st.stacked.inspectedItem])[0] : null;
-    const fire = match?.visits.at(-1);
+    const activeRing = st.playback ? st.playback.activeAnimRing : st.stacked.layer;
+    if (!st.playback) {
+      const focused = st.hoveredSlot ?? st.inspectedSlot;
+      const item = st.stacked.inspectedItem;
+      const match = item ? forecastRingItems(st.board, [item])[0] : null;
+      const refs = match?.visits ?? (!item && focused ? [focused] : []);
+      for (const [ring, track] of st.board.entries()) {
+        if (ring === activeRing) continue;
+        for (const [slot, rune] of track.slots.entries()) {
+          const p = slotPos(ring, slot);
+          c.fillStyle = rune?.suit ? SUITS[rune.suit].color : '#597d82';
+          c.beginPath();
+          c.arc(p.x, p.y, 3.1, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      drawStackedPreview(c, refs, item ? `${item}:${refs.map(r => slotKey(r.ring, r.slot)).join('/')}`
+        : focused ? slotKey(focused.ring, focused.slot) : '');
+    }
     for (let s = 0; s < SLOTS_PER_RING; s++) {
-      const source = st.playback?.slotSources?.get(s) ?? st.board.findIndex(r => !!r.slots[s]);
-      const r = st.playback ? 0 : st.stacked.layer;
-      nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[st.playback ? Math.max(0, source) : r].slots[s] });
+      nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: st.board[activeRing].slots[s] });
     }
     nodes.sort((a, b) => a.y - b.y);
-    for (const n of nodes) {
-      const highlight = fire?.ring === n.r && fire.slot === n.s ? 'fire'
-        : match?.visits.some(v => v.ring === n.r && v.slot === n.s) ? 'source' : undefined;
-      drawStarNode(c, n.r, n.s, n.node, highlight);
-    }
+    for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
   } else {
     for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
       for (let s = 0; s < SLOTS_PER_RING; s++) nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });
@@ -1560,6 +1681,18 @@ export function render(): void {
   c.restore();
 
   drawActivePulses(c);
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  for (const spark of orbitSparks) {
+    c.globalAlpha = Math.min(1, spark.life * 3.3);
+    c.strokeStyle = spark.color;
+    c.lineWidth = 1.8;
+    c.beginPath();
+    c.moveTo(spark.x, spark.y);
+    c.lineTo(spark.x - spark.vx * 0.027, spark.y - spark.vy * 0.027);
+    c.stroke();
+  }
+  c.restore();
   for (const w of ripples) {
     const a = Math.max(0, w.life / w.max);
     c.save();

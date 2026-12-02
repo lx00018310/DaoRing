@@ -1,4 +1,5 @@
 import { BOARD, createDao, getLevelParams } from '../config';
+import { simulateBoardTick } from '../engine';
 import type { DaoRhyme, DaoSuit, RingTrack, SimulationLogEntry, SimulationResult } from '../types';
 import { getStageRule, SLOTS_PER_RING, type StageRule } from './twelveStages';
 
@@ -10,35 +11,28 @@ export const SUITS: Record<DaoSuit, { name: string; mark: string; color: string 
 };
 const suits = Object.keys(SUITS) as DaoSuit[];
 
-// 固定总账共 35 枚。不同花色可共享招式。同一枚在五层之间只分配一次。
-const runeBook: readonly [string, number, readonly DaoSuit[]][] = [
-  ['dao_gather', 1, suits], ['dao_gather', 2, suits],
-  ['dao_crit', 1, suits], ['dao_crit', 2, ['star']],
-  ['dao_chain', 1, suits],
-  ['dao_jump', 1, suits],
-  ['dao_reverse', 1, ['river', 'moon']],
-  ['dao_resonance', 1, suits],
-  ['dao_sword', 1, suits], ['dao_sword', 2, ['mountain']],
-  ['dao_burst', 1, ['river', 'star', 'moon']],
+// 预设库按固定数量展开为 108 枚，每枚拥有自己的编号、花色和阶位。
+const runeBook = [
+  ['dao_gather', [1, 1, 2, 2]], ['dao_crit', [1, 1, 2, 2]],
+  ['dao_chain', [1, 1, 2]], ['dao_jump', [1, 1, 2]],
+  ['dao_reverse', [1, 2]], ['dao_resonance', [1, 1, 2]],
+  ['dao_sword', [1, 1, 2, 2]], ['dao_burst', [1, 1, 2, 2]],
+] as const;
+export const RING_LAYER_NAMES = [
+  '炼气环', '筑基一环', '筑基二环', '金丹一环', '金丹二环', '金丹三环',
+  '元婴一环', '元婴二环', '元婴三环', '化神一环', '化神二环', '化神三环',
 ];
-const fills = [5, 6, 7, 8, 9];
-export const REALM_LAYERS = ['炼气环', '筑基环', '金丹环', '元婴环', '化神环'];
-const foeTargets = [155, 1120, 1630, 5300, 6900, 8050, 10300, 12500, 14200, 18100, 21500, 24300];
-const turnCosts = [6, 8, 10, 13, 16, 19, 23, 27, 32, 38, 45, 55];
-const stageTitles = ['炼气 · 开脉', '筑基 · 展环', '筑基 · 圆满', '金丹 · 初结', '金丹 · 蕴丹', '金丹 · 大成',
-  '元婴 · 初生', '元婴 · 出窍', '元婴 · 圆满', '化神 · 初悟', '化神 · 通天', '化神 · 圆满'];
+const foeTargets = [830, 5600, 15800, 36700, 80500, 149000, 270000, 425000, 620000, 870000, 1280000, 1800000];
 
 export function stackedStageRule(index: number): StageRule {
   const rule = getStageRule(index);
-  const { stageIndex, realmIndex } = rule;
-  const count = Math.min(3, realmIndex + 1);
-  const breakthrough = stageIndex > 0 && getStageRule(stageIndex - 1).realmIndex !== realmIndex;
+  const newRing = RING_LAYER_NAMES[rule.stageIndex];
+  const enteringRealm = rule.stageIndex > 0 && getStageRule(rule.stageIndex - 1).realmIndex !== rule.realmIndex;
   return {
-    ...rule, stageTitle: stageTitles[stageIndex], lockedRings: 0, unlockedRings: count, activeRingCount: count,
-    foePowerTarget: foeTargets[stageIndex], turnCost: turnCosts[stageIndex],
-    condenseNotice: breakthrough ? (realmIndex > 2
-      ? `${REALM_LAYERS[realmIndex]}接入上层 · ${rule.coreName}入驻`
-      : `新开${REALM_LAYERS[realmIndex]}${rule.coreName ? ` · ${rule.coreName}入驻` : ''}`) : null,
+    ...rule, lockedRings: 0, activeRingCount: rule.stageNumber,
+    foePowerTarget: foeTargets[rule.stageIndex],
+    turnCost: Math.max(rule.turnCost, Math.round(foeTargets[rule.stageIndex] * 0.004)),
+    condenseNotice: `新开${newRing}${enteringRealm && rule.coreName ? ` · ${rule.coreName}入驻` : ''}`,
   };
 }
 
@@ -52,31 +46,46 @@ function shuffled<T>(values: readonly T[], rng: () => number): T[] {
 }
 
 export function createRunRings(rng: () => number): RingTrack[] {
-  const catalog = runeBook.flatMap(([configId, level, marks], row) =>
-    marks.map(suit => ({ ...createDao(configId, level, `rune-${row}-${suit}`), suit })));
-  const releases = shuffled(catalog.filter(n => n.category === 'RELEASE'), rng).slice(0, fills.length);
-  const firstGather = shuffled(catalog.filter(n => n.configId === 'dao_gather' && n.level === 1), rng)[0];
+  const catalog = runeBook.flatMap(([configId, levels]) =>
+    suits.flatMap(suit => levels.map((level, copy) => ({
+      ...createDao(configId, level, `rune-${configId}-${suit}-${copy}`), suit,
+    }))));
+  const releases = shuffled(catalog.filter(n => n.category === 'RELEASE'), rng).slice(0, RING_LAYER_NAMES.length);
+  const firstGather = shuffled(catalog.filter(n => n.configId === 'dao_gather'), rng)[0];
   const reserved = new Set([...releases, firstGather]);
   const bag = shuffled(catalog.filter(n => !reserved.has(n)), rng);
-  return fills.map((count, index) => {
-    const slots: (DaoRhyme | null)[] = Array(SLOTS_PER_RING).fill(null);
-    const free = shuffled(Array.from({ length: SLOTS_PER_RING }, (_, i) => i), rng);
-    const attack = releases[index];
-    if (index === 0) {
-      const [gatherEye, attackEye] = free.slice(0, 2).sort((a, b) => a - b);
+  return RING_LAYER_NAMES.map((_, ringIdx) => {
+    const slots: DaoRhyme[] = [];
+    const positions = shuffled(Array.from({ length: SLOTS_PER_RING }, (_, i) => i), rng);
+    if (ringIdx === 0) {
+      const [gatherEye, attackEye] = positions.slice(0, 2).sort((a, b) => a - b);
       slots[gatherEye] = firstGather;
-      slots[attackEye] = attack;
-      bag.splice(0, count - 2).forEach((dao, i) => { slots[free[i + 2]] = dao; });
+      slots[attackEye] = releases[ringIdx];
+      bag.splice(0, SLOTS_PER_RING - 2).forEach((dao, i) => { slots[positions[i + 2]] = dao; });
     } else {
-      slots[free[0]] = attack;
-      bag.splice(0, count - 1).forEach((dao, i) => { slots[free[i + 1]] = dao; });
+      slots[positions[0]] = releases[ringIdx];
+      bag.splice(0, SLOTS_PER_RING - 1).forEach((dao, i) => { slots[positions[i + 1]] = dao; });
     }
-    return { ringIdx: Math.min(index, 2), maxSlots: SLOTS_PER_RING, unlocked: true, slots };
+    return { ringIdx, maxSlots: SLOTS_PER_RING, unlocked: true, slots };
   });
 }
 
-export function activeRunRings(pool: readonly RingTrack[], realm: number): RingTrack[] {
-  return realm <= 2 ? pool.slice(0, realm + 1) : [pool[0], pool[1], pool[realm]];
+export function activeRunRings(pool: readonly RingTrack[], count: number): RingTrack[] {
+  return pool.slice(0, count);
+}
+
+export interface WashOffer {
+  id: string;
+  dao: DaoRhyme;
+}
+
+export function drawWashOffers(stage: number, rng: () => number): WashOffer[] {
+  const candidates = runeBook.flatMap(([configId]) => suits.map(suit => ({ configId, suit })));
+  return shuffled(candidates, rng).slice(0, 3).map(({ configId, suit }, i) => {
+    const id = `wash-${stage}-${i}`;
+    const level = Math.min(5, 1 + Math.floor((stage + 1) / 3) + Number(rng() < 0.25));
+    return { id, dao: { ...createDao(configId, level, id), suit } };
+  });
 }
 
 type Trigger =
@@ -153,7 +162,8 @@ function findMatch(trigger: Trigger, visits: readonly RuneVisit[]): RuneVisit[] 
     const seen = visits.filter(v => v.rune.suit === trigger.suit);
     if (current.rune.suit === trigger.suit && seen.length === trigger.count) return seen;
   } else if (trigger.kind === 'pair') {
-    const prior = visits.find(v => v.slot === current.slot - 1 && v.rune.suit === trigger.from);
+    const before = current.ring * SLOTS_PER_RING + current.slot - 1;
+    const prior = visits.find(v => v.ring * SLOTS_PER_RING + v.slot === before && v.rune.suit === trigger.from);
     if (prior && current.rune.suit === trigger.to) return [prior, current];
   } else if (current.rune.configId === trigger.configId) {
     const prior = visits.find(v => v.ring !== current.ring && v.rune.configId === trigger.configId);
@@ -163,8 +173,8 @@ function findMatch(trigger: Trigger, visits: readonly RuneVisit[]): RuneVisit[] 
 
 function visitsOn(board: readonly RingTrack[]): RuneVisit[] {
   const visits: RuneVisit[] = [];
-  for (let slot = 0; slot < SLOTS_PER_RING; slot++) {
-    for (const track of board) {
+  for (const track of board) {
+    for (let slot = 0; slot < track.slots.length; slot++) {
       const rune = track.slots[slot];
       if (rune) visits.push({ ring: track.ringIdx, slot, rune });
     }
@@ -204,138 +214,77 @@ export function stackedInitialPower(stage: number): { base: number; mult: number
 const gatherAmount = (amount: number, stage: number) => Math.round(amount * (1 + stage * 0.07));
 const guardAmount = (amount: number, stage: number) => Math.round(amount * (1 + stage * 0.23));
 
-/** 九眼各走一次。释放、道具和内核共享同一账本。 */
-export function simulateStackedRings(board: readonly RingTrack[], ids: readonly string[], stage: number): SimulationResult & { guard: number } {
+/** 顺跑全部已开的环。花色匹配与预览只读取主光晕，余光保留普通道韵触发。 */
+export function simulateStackedRings(
+  board: RingTrack[], ids: readonly string[], stage: number, rng: () => number = Math.random,
+): SimulationResult & { guard: number } {
   const { realmIndex } = stackedStageRule(stage);
-  let { base, mult } = stackedInitialPower(stage);
-  let total = 0;
-  let releases = 0;
+  const { base, mult } = stackedInitialPower(stage);
   let guard = 0;
-  let split = 0;
-  let amplified = 0;
-  let coreUsed = false;
   let mountain = 0;
-  const logs: SimulationLogEntry[] = [];
-  const visits = visitsOn(board);
+  let coreUsed = false;
   const matches = forecastRingItems(board, ids);
-  const write = (slot: number, action: string, detail: string, fields: Partial<SimulationLogEntry> = {}) => {
-    logs.push({ seq: logs.length, pulseId: 'P0', ringIdx: 0, slotIdx: slot, action, detail, ...fields });
-  };
-
-  function apply(visit: RuneVisit, effect: Effect, name: string, bonus = 1, source = 'dao'): void {
-    const { slot, ring, rune } = visit;
-    const fields = {
-      sourceRing: ring, configId: rune.configId, effectName: name,
-      phaseOffset: ring * 0.24 + (source === 'dao' ? 0 : source === 'core' ? 0.06 : 0.13),
-    };
-    switch (effect.kind) {
-      case 'sword':
-      case 'burst': {
-        const qiDelta = Math.max(1, Math.floor(base * mult * effect.factor * bonus));
-        total += qiDelta;
-        releases++;
-        write(slot, 'RELEASE', name, { ...fields, configId: effect.kind === 'sword' ? 'dao_sword' : 'dao_burst', qiDelta });
-        break;
-      }
-      case 'gather': {
-        const baseQiDelta = Math.round(effect.amount * bonus);
-        base += baseQiDelta;
-        write(slot, 'AMPLIFY', name, { ...fields, baseQiDelta });
-        break;
-      }
-      case 'mult': {
-        const multiplierDelta = effect.amount * bonus;
-        mult += multiplierDelta;
-        write(slot, 'AMPLIFY', name, { ...fields, multiplierDelta });
-        break;
-      }
-      case 'guard': {
-        const guardDelta = Math.round(effect.amount * bonus);
-        guard += guardDelta;
-        write(slot, 'SYNERGY', name, { ...fields, guardDelta });
-        break;
-      }
-    }
-  }
-
-  for (let slot = 0; slot < SLOTS_PER_RING; slot++) {
-    for (const visit of visits.filter(v => v.slot === slot)) {
-      const { rune, ring } = visit;
-      const label = rune.suit ? `${SUITS[rune.suit].name}纹·${rune.name}` : rune.name;
-      const params = getLevelParams(rune.configId, rune.level);
-      switch (rune.configId) {
-        case 'dao_gather': {
-          const amount = gatherAmount(params.baseQiAdd ?? 20, stage);
-          apply(visit, { kind: 'gather', amount }, label);
-          if (realmIndex === 3 && !coreUsed && rune.suit === 'river') {
-            coreUsed = true;
-            apply(visit, { kind: 'gather', amount }, '元婴·回川聚灵', 0.5, 'core');
+  const simulation = simulateBoardTick(board, rng, {
+    fullCycleMode: true, continuousRings: true,
+    treasureMods: { initialBaseQiBonus: base - BOARD.initialBaseQi, initialMultBonus: mult - BOARD.initialMultiplier },
+    onMainRune(pulse, rune, emit) {
+      const { ringIdx, slotIdx } = pulse;
+      const apply = (effect: Effect, name: string, bonus = 1) => {
+        const fields: Partial<SimulationLogEntry> = { sourceRing: ringIdx, effectName: name, configId: rune.configId };
+        switch (effect.kind) {
+          case 'sword':
+          case 'burst': {
+            const qiDelta = Math.max(1, Math.floor(pulse.baseQi * pulse.multiplier * effect.factor * bonus));
+            emit('RELEASE', name, { ...fields, configId: effect.kind === 'sword' ? 'dao_sword' : 'dao_burst', qiDelta });
+            break;
           }
-          amplified++;
-          break;
+          case 'gather': {
+            const baseQiDelta = Math.round(effect.amount * bonus);
+            pulse.baseQi += baseQiDelta;
+            emit('AMPLIFY', name, { ...fields, baseQiDelta });
+            break;
+          }
+          case 'mult': {
+            const multiplierDelta = effect.amount * bonus;
+            pulse.multiplier += multiplierDelta;
+            emit('AMPLIFY', name, { ...fields, multiplierDelta });
+            break;
+          }
+          case 'guard': {
+            const guardDelta = Math.round(effect.amount * bonus);
+            guard += guardDelta;
+            emit('SYNERGY', name, { ...fields, guardDelta });
+            break;
+          }
         }
-        case 'dao_crit':
-          apply(visit, { kind: 'mult', amount: params.multiplierAdd ?? 0.5 }, label);
-          amplified++;
-          break;
-        case 'dao_jump':
-          apply(visit, { kind: 'mult', amount: 0.35 + 0.12 * ring }, label);
-          amplified++;
-          break;
-        case 'dao_resonance':
-          apply(visit, { kind: 'mult', amount: 0.20 + 0.10 * Math.min(amplified, 6) }, label);
-          amplified++;
-          break;
-        case 'dao_reverse':
-          apply(visit, { kind: 'guard', amount: guardAmount(10, stage) }, label);
-          break;
-        case 'dao_chain':
-          split = Math.min(2, split + 1);
-          write(slot, 'SYNERGY', '分光蓄势', { sourceRing: ring, phaseOffset: ring * 0.24, effectName: '分光蓄势' });
-          break;
-        case 'dao_sword':
-        case 'dao_burst': {
-          const kind = rune.configId === 'dao_sword' ? 'sword' : 'burst';
-          const factor = (params.releaseFactor ?? 1) + (kind === 'sword' ? 0.63 : 0.35);
-          apply(visit, { kind, factor }, label);
-          for (let n = 0; n < split; n++) apply(visit, { kind, factor: 0.4 }, '分光余击', 1, 'core');
-          split = 0;
-          break;
-        }
-      }
+      };
 
       if (rune.suit === 'mountain' && ++mountain === 3 && realmIndex === 2) {
-        apply(visit, { kind: 'sword', factor: 0.85 }, '金丹·丹火斩', 1, 'core');
+        apply({ kind: 'sword', factor: 0.85 }, '金丹·丹火斩');
+      } else if (realmIndex === 3 && !coreUsed && rune.suit === 'river' && rune.configId === 'dao_gather') {
+        coreUsed = true;
+        apply({ kind: 'gather', amount: getLevelParams(rune.configId, rune.level).baseQiAdd ?? 20 }, '元婴·回川聚灵', 0.5);
       }
-      for (const match of matches) {
-        const last = match.visits.at(-1)!;
-        if (last.slot !== slot || last.ring !== ring) continue;
-        const { item } = match;
+      for (const { item, visits } of matches) {
+        const last = visits.at(-1)!;
+        if (last.slot !== slotIdx || last.ring !== ringIdx) continue;
         let effect = item.effect;
         if (effect.kind === 'guard') effect = { ...effect, amount: guardAmount(effect.amount, stage) };
         if (effect.kind === 'gather') effect = { ...effect, amount: gatherAmount(effect.amount, stage) };
         const inspired = realmIndex === 4 && !coreUsed && item.trigger.kind === 'pair';
         if (inspired) coreUsed = true;
-        apply(visit, effect, inspired ? `神念·${item.name}` : item.name, inspired ? 1.55 : 1, 'item');
+        apply(effect, inspired ? `神念·${item.name}` : item.name, inspired ? 1.55 : 1);
       }
-    }
-    write(slot, 'MOVE', '周天顺行', { fromRing: 0, fromSlot: slot, toRing: 0, toSlot: (slot + 1) % SLOTS_PER_RING });
-  }
-  write(0, 'EXPIRE', '周天归元');
-  return { logs, guard, turnQiGenerated: total, totalSpawned: 1, expiredCount: 1, releasedCount: releases };
+    },
+  });
+  return { ...simulation, guard };
 }
 
-export function describeStackedDao(dao: DaoRhyme, stage: number, ring: number): string {
+export function describeStackedDao(dao: DaoRhyme): string {
   const params = getLevelParams(dao.configId, dao.level);
-  switch (dao.configId) {
-    case 'dao_gather': return `基础气 +${gatherAmount(params.baseQiAdd ?? 20, stage)}`;
-    case 'dao_crit': return `倍率 +${(params.multiplierAdd ?? 0.5).toFixed(2)}`;
-    case 'dao_jump': return `本层升维，倍率 +${(0.35 + 0.12 * ring).toFixed(2)}`;
-    case 'dao_resonance': return '此前每次道韵增幅都强化本次倍率加成，最多计六次';
-    case 'dao_reverse': return `护盾 +${guardAmount(10, stage)}，抵消本轮反攻`;
-    case 'dao_chain': return '给下次道韵释放蓄一道分光余击，本轮最多叠两道';
-    case 'dao_sword': return `蓄一剑，威力 ×${((params.releaseFactor ?? 1) + 0.63).toFixed(2)}`;
-    case 'dao_burst': return `蓄一道灵爆，威力 ×${((params.releaseFactor ?? 1) + 0.35).toFixed(2)}`;
-    default: return dao.description;
-  }
+  if (dao.configId === 'dao_jump') return `基础气 +${params.baseQiBonus ?? 0}，倍率 +${Math.min(1.25, (params.jumpMultFactor ?? 1) - 0.85).toFixed(2)}，继续顺行`;
+  if (dao.configId === 'dao_reverse') return `逆流回气 +${6 + dao.level * 4}，继续顺行`;
+  if (dao.configId === 'dao_chain') return '主光晕分出可独立触发道韵的余光';
+  if (dao.category === 'RELEASE') return `${dao.name}蓄入齐射，光晕继续顺行`;
+  return dao.description;
 }

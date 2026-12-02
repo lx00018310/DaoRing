@@ -138,7 +138,7 @@ export function buildTimeline(
     const power = powerOf(track);
     const beat = (kind: BeatKind, text: string, at: SlotRef = here, extra: Partial<Beat> = {}): void => {
       beats.push({
-        t: t + (entry.phaseOffset ?? 0), seq: entry.seq, kind, pulseId: entry.pulseId, at, text,
+        t, seq: entry.seq, kind, pulseId: entry.pulseId, at, text,
         ...(entry.sourceRing === undefined ? {} : {
           sourceRing: entry.sourceRing, effectName: entry.effectName, configId: entry.configId, guardDelta: entry.guardDelta,
         }),
@@ -196,7 +196,7 @@ export function buildTimeline(
         const slots = entry.spawnedSlots ?? [];
         const { baseQi, multiplier } = entry.spawnedPower ?? power;
         ids.forEach((childId, i) => {
-          const dest = ref(entry.ringIdx, slots[i] ?? entry.slotIdx);
+          const dest = ref(entry.spawnedRings?.[i] ?? entry.ringIdx, slots[i] ?? entry.slotIdx);
           const child: PulseTrack = {
             id: childId,
             parentId: entry.pulseId,
@@ -217,7 +217,7 @@ export function buildTimeline(
         let base = power.baseQi + (entry.baseQiDelta ?? 0);
         const mult = (power.multiplier + (entry.multiplierDelta ?? 0)) * (entry.critFactor ?? 1) + (entry.critMultiplierDelta ?? 0);
         base = Math.max(0, base);
-        setPower(track, t + (entry.phaseOffset ?? 0), base, mult);
+        setPower(track, t, base, mult);
         if (entry.isCrit) {
           const effect = entry.critMultiplierDelta !== undefined
             ? `+${entry.critMultiplierDelta.toFixed(2)}`
