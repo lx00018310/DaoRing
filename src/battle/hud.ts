@@ -103,7 +103,9 @@ export function updateHud(base: number, mult: number, total: number): void {
   const foe = st.opponent;
   const ev = st.treasureEval;
 
-  $('stage-title').textContent = `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
+  const retreat = st.stacked && (st.runStatus === 'REWARD' || st.runStatus === 'ASCENDED');
+  $('stage').classList.toggle('retreat', !!retreat);
+  $('stage-title').textContent = retreat ? `云台 · ${rule.realmName}` : `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
   const coreBadge = $('core-badge');
   coreBadge.textContent = rule.coreName
     ? st.stacked ? `${rule.coreName} · ${rule.activeRingCount}环` : `${rule.coreName}已凝（锁 ${rule.lockedRings} 环）`

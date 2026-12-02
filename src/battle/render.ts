@@ -96,6 +96,7 @@ const realmBackgrounds = [
   'bg_realm_soul_stele.webp',
   'bg_realm_divine_trial.webp',
 ].map((file) => loadImg(`assets/battle/${file}`));
+const retreatBackground = loadImg('assets/battle/bg_misty_peaks.jpg');
 
 const foeImgs: Record<FoeArt, HTMLImageElement> = {
   elder: loadImg(`assets/battle/${FOE_ART_FILES.elder}`),
@@ -114,6 +115,7 @@ let shake = 0;
 let heroCastGlow = 0;
 let heroCastTier: 0 | 1 | 2 | 3 = 0;
 let screenFlash = 0;
+let orbitHeat = 0;
 let lastOrbitChime = -1;
 let slowmoTimer = 0;
 let slowmoFactor = 1.0;
@@ -247,6 +249,16 @@ function stackedAspect(): number {
   return 1 + (RING_RATIO - 1) * stackOverlap;
 }
 
+function blendOrbitColor(from: readonly number[], to: readonly number[], amount: number): string {
+  return from.map((channel, i) => Math.round(channel + (to[i] - channel) * amount)).join(',');
+}
+
+function orbitColor(heat: number): string {
+  const amber = [255, 185, 90];
+  return heat < 0.52 ? blendOrbitColor([116, 255, 232], amber, heat / 0.52)
+    : blendOrbitColor(amber, [255, 54, 25], (heat - 0.52) / 0.48);
+}
+
 export function slotPos(ring: number, slot: number): Pt {
   return ringPointAtAngle(ring, slotAngle(slot));
 }
@@ -374,7 +386,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
       sfx.chime((isSword ? 3 : 4) + (stacked ? Math.min(5, Math.floor(streak / 4)) : 0));
     }
     if (stacked) {
-      spawnOrbitBurst(p, isSword ? '#b4ffdf' : '#ffc175', streak);
+      spawnOrbitBurst(p, orbitHeat > 0.5 ? `rgb(${orbitColor(orbitHeat)})` : isSword ? '#b4ffdf' : '#ffc175', streak);
       if (streak % 5 === 0) {
         screenFlash = Math.max(screenFlash, 0.15);
         shake = Math.max(shake, Math.min(8, 3 + streak / 6));
@@ -641,6 +653,11 @@ export function updateVisuals(dt: number): void {
   if (st.stacked) stackRingCount = st.board.length;
   const target = st.stacked && st.playback ? 1 : 0;
   stackOverlap += (target - stackOverlap) * Math.min(1, dt * 13);
+  const pb = st.playback;
+  const heating = st.stacked && pb && (pb.phase === 'ORBIT' || pb.phase === 'ORBIT_SETTLE' || pb.phase === 'PLAYER_CLIMAX');
+  const mainEnd = pb?.timeline.pulses[0]?.end?.t ?? pb?.timeline.maxT ?? 1;
+  orbitHeat = heating ? Math.min(1, Math.max(0, (pb.clock / Math.max(1, mainEnd) - 0.14) / 0.8))
+    : st.playback ? Math.max(0, orbitHeat - dt * 3.7) : 0;
   time += dt;
   if (foeHit > 0) foeHit = Math.max(0, foeHit - dt * 3.8);
   if (shake > 0) shake = Math.max(0, shake - dt * 36);
@@ -853,8 +870,24 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
   c.globalAlpha = opacity;
   const mainRadius = stackedRadius(ring);
   const ornament = focused && stackOverlap > 0.97;
+  const heat = ornament ? orbitHeat : 0;
+  const hot = orbitColor(heat);
+  if (heat > 0) {
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = `rgba(${hot}, ${0.08 + 0.19 * heat})`;
+    c.shadowColor = `rgb(${hot})`;
+    c.shadowBlur = 10 + heat * 19;
+    c.lineWidth = 4 + heat * 13;
+    c.beginPath();
+    c.ellipse(RING_CX, stackedCenterY(), mainRadius, mainRadius * stackedAspect(), 0, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
   const offsets = ornament ? [
-    [0, '#b6e4d5', 1.9], [10, '#507e78', 1.0], [-11, '#426569', 1.0],
+    [0, heat ? `rgb(${hot})` : '#b6e4d5', 1.9 + 1.4 * heat],
+    [10, heat ? `rgba(${hot}, 0.47)` : '#507e78', 1.0],
+    [-11, heat ? `rgba(${hot}, 0.31)` : '#426569', 1.0],
   ] as const : [[0, focused ? '#c5e9db' : '#6f9caa', focused ? 2 : 1.2]] as const;
   for (const [offset, stroke, width] of offsets) {
     const radius = mainRadius + offset;
@@ -865,7 +898,7 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
     c.stroke();
   }
   if (ornament) {
-    c.fillStyle = '#afc1a9';
+    c.fillStyle = heat ? `rgba(${hot}, 0.8)` : '#afc1a9';
     for (let i = 0; i < 54; i++) {
       const a = (i / 54) * Math.PI * 2;
       c.fillRect(RING_CX + Math.cos(a) * (mainRadius + 16), stackedCenterY() + Math.sin(a) * (mainRadius + 17) * stackedAspect(), 1.4, 1.4);
@@ -1378,7 +1411,10 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
       }
     }
 
-    const rgb = stacked && branchIndex ? (branchIndex % 2 ? '121,233,255' : '222,154,255') : moveKind === 'jump' || moveKind === 'ascend'
+    const rgb = stacked ? branchIndex
+      ? blendOrbitColor(branchIndex % 2 ? [121, 233, 255] : [222, 154, 255], [255, 105, 63], orbitHeat * 0.43)
+      : orbitColor(orbitHeat)
+      : moveKind === 'jump' || moveKind === 'ascend'
       ? '255,224,110'
       : moveKind === 'split'
         ? '108,242,255'
@@ -1545,10 +1581,11 @@ export function render(): void {
   const c = ctx;
   const st = getBattleState();
   const rule = currentRule();
+  const retreat = !!st.stacked && (st.runStatus === 'REWARD' || st.runStatus === 'ASCENDED');
 
   c.save();
   c.clearRect(0, 0, STAGE_W, STAGE_H);
-  if (shake > 0.2) c.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  if (!retreat && shake > 0.2) c.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
 
   const cx = STAGE_W * 0.5;
   const cy = STAGE_H * 0.56;
@@ -1556,15 +1593,19 @@ export function render(): void {
   c.scale(st.camera.zoom, st.camera.zoom);
   c.translate(-cx, -cy);
 
-  const background = realmBackgrounds[rule.realmIndex];
+  const background = retreat ? retreatBackground : realmBackgrounds[rule.realmIndex];
+  if (retreat) {
+    c.fillStyle = '#122d32';
+    c.fillRect(0, 0, STAGE_W, STAGE_H);
+  }
   if (background.complete && background.naturalWidth > 0) {
     c.drawImage(background, 0, 0, STAGE_W, STAGE_H);
   }
-  c.fillStyle = 'rgba(10, 18, 24, 0.22)';
+  c.fillStyle = retreat ? 'rgba(8, 28, 33, 0.36)' : 'rgba(10, 18, 24, 0.22)';
   c.fillRect(0, 0, STAGE_W, STAGE_H);
 
   const foeImg = foeImgs[rule.foeArt];
-  if (foeImg && foeImg.complete && foeImg.naturalWidth > 0) {
+  if (!retreat && foeImg && foeImg.complete && foeImg.naturalWidth > 0) {
     const fw = foeImg.naturalWidth * 0.4;
     const fh = foeImg.naturalHeight * 0.4;
     const aura = c.createRadialGradient(FOE_POS.x, FOE_POS.y, 12, FOE_POS.x, FOE_POS.y, 118);
@@ -1605,7 +1646,7 @@ export function render(): void {
   }
 
   // 法阵从主角身前升起/展开动效（仅运转瞬间播放 0.38s）
-  const riseActive = riseTimer > 0;
+  const riseActive = !retreat && riseTimer > 0;
   const riseU = riseActive ? 1 - riseTimer / RISE_DURATION : 1;
   const riseEase = 1 - Math.pow(1 - riseU, 3);
   c.save();
@@ -1620,7 +1661,7 @@ export function render(): void {
   // 青金气机丝：常驻连接主角剑诀锚点与阵心，而非仅在运转瞬间才出现。
   // 布阵静候时转为低调的呼吸气息，运转/升起时转明亮粗壮——确保阵盘在任何时刻
   // 视觉上都「从主角身前引出」，不会变成一个与主角构图无关的悬浮装饰。
-  {
+  if (!retreat) {
     const active = riseActive || !!st.playback;
     const restPulse = 0.4 + Math.sin(time * 1.1) * 0.12;
     const headAlpha = active ? 0.72 : restPulse;
@@ -1639,7 +1680,7 @@ export function render(): void {
   drawCondensedCore(c);
   if (!st.stacked) drawPreviewPaths(c);
 
-  for (const bm of beams) {
+  for (const bm of retreat ? [] : beams) {
     const a = Math.max(0, bm.life / bm.max);
     c.save();
     const g = c.createLinearGradient(bm.x, bm.y, bm.x, bm.y - 160);
@@ -1709,6 +1750,10 @@ export function render(): void {
   }
   c.restore();
 
+  if (retreat) {
+    c.restore();
+    return;
+  }
   drawActivePulses(c);
   c.save();
   c.globalCompositeOperation = 'lighter';

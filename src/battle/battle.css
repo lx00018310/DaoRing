@@ -386,6 +386,16 @@ html, body {
 .wash-choices { display: flex; gap: 5px; flex-wrap: wrap }
 .wash-choices button[aria-pressed="true"] { background: #4c432d; border-color: #e8bc69 }
 #confirm-wash:disabled { opacity: .48; cursor: default }
+#stage.retreat .score-panel,
+#stage.retreat #live-atk-hud,
+#stage.retreat #combo-hud,
+#stage.retreat #dock,
+#stage.retreat #btn-ledger,
+#stage.retreat #btn-flee,
+#stage.retreat #btn-spy,
+#stage.retreat #jump-stage { display: none }
+#stage.retreat #stack-details { bottom: 120px }
+#stage.retreat #hint { bottom: 80px }
 .wash-comparison { display: grid; gap: 7px; padding: 0; margin: 10px 0 0; list-style: none }
 .wash-comparison li { display: grid; grid-template-columns: 50px 1fr; gap: 5px; color: #bfe9e0; font-size: 12px }
 .wash-comparison li:first-child b { color: #f2ce8b }
