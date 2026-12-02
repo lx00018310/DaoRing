@@ -6,11 +6,13 @@ import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVis
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
-import { currentRule, getBattleState, getSlotPaths, isStackedBattle, isStackedWashing, slotKey, stackedWashPreview, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
+import { currentRule, getActiveStackedCards, getBattleState, getSlotPaths, isStackedBattle, isStackedWashing, slotKey, stackedWashPreview, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
 import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult } from './opponent';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
-import { compareDaoArtPaths, forecastDaoArts, pathIndex, SUITS, type DaoArtMatch } from './stackedRings';
+import { compareDaoArtPaths, forecastDaoArts, pathIndex, SUITS, traceBoardNetwork, type DaoArtMatch } from './stackedRings';
+import { getCardByUid } from './daoDeck';
+import type { NetworkEdge } from './daoNetwork';
 
 import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
 export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W };
@@ -929,22 +931,76 @@ function drawStackedTrace(c: CanvasRenderingContext2D, start: number, end: numbe
   c.restore();
 }
 
+function drawNetworkEdges(c: CanvasRenderingContext2D, edges: readonly NetworkEdge[], alphaScale = 1): void {
+  c.save();
+  c.lineCap = 'round';
+  for (const edge of edges) {
+    if (edge.kind === 'step') continue;
+    const a = slotPos(edge.from.ring, edge.from.slot);
+    const b = slotPos(edge.to.ring, edge.to.slot);
+    const mx = (a.x + b.x) * 0.5;
+    const my = (a.y + b.y) * 0.5 - (edge.kind === 'leap' ? 26 : edge.kind === 'echo' ? -18 : 14);
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.quadraticCurveTo(mx, my, b.x, b.y);
+    if (edge.kind === 'leap') {
+      c.setLineDash([]);
+      c.strokeStyle = `rgba(125, 230, 255, ${(0.72 * alphaScale).toFixed(2)})`;
+      c.lineWidth = 2.4;
+    } else if (edge.kind === 'branch') {
+      c.setLineDash([5, 4]);
+      c.strokeStyle = `rgba(155, 255, 184, ${(0.75 * alphaScale).toFixed(2)})`;
+      c.lineWidth = 2.0;
+    } else if (edge.kind === 'resonance') {
+      c.setLineDash([2, 3]);
+      c.strokeStyle = `rgba(255, 211, 122, ${(0.62 * alphaScale).toFixed(2)})`;
+      c.lineWidth = 1.7;
+    } else {
+      c.setLineDash([4, 3]);
+      c.strokeStyle = `rgba(216, 166, 255, ${(0.72 * alphaScale).toFixed(2)})`;
+      c.lineWidth = 1.9;
+    }
+    c.stroke();
+  }
+  c.restore();
+}
+
 function drawDaoArtPath(
   c: CanvasRenderingContext2D, match: DaoArtMatch, variant: 'gold' | 'before' | 'after', through = Infinity,
 ): void {
-  const start = pathIndex(match.route[0]);
-  const end = pathIndex(match.end);
-  const width = (variant === 'before' ? 4 : 2) + (1 - Math.exp(-match.bonus / 110)) * 4;
+  if (!match.route.length) return;
+  const width = (variant === 'before' ? 3.8 : 2.2) + (1 - Math.exp(-match.bonus / 120)) * 3.6;
   const light = variant === 'after' ? '#8affdf' : '#ffd488';
-  drawStackedTrace(c, start, end, variant === 'after' ? '#77e8ca72' : '#b9a56577', 1.25);
-  drawStackedTrace(c, start, Math.min(end, through), light, width);
-  if (through < end) return;
+  const pts = match.route.filter(ref => pathIndex(ref) <= through).map(ref => slotPos(ref.ring, ref.slot));
+  if (pts.length >= 2) {
+    c.save();
+    c.strokeStyle = light;
+    c.lineWidth = width;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.beginPath();
+    c.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const dist = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+      if (dist > 65) {
+        c.quadraticCurveTo((prev.x + cur.x) * 0.5, (prev.y + cur.y) * 0.5 - 22, cur.x, cur.y);
+      } else {
+        c.lineTo(cur.x, cur.y);
+      }
+    }
+    c.stroke();
+    c.restore();
+  }
+  const endIdx = pathIndex(match.end);
+  if (through < endIdx) return;
   const p = slotPos(match.end.ring, match.end.slot);
   c.save();
   c.strokeStyle = light;
-  c.lineWidth = 1.7;
+  c.lineWidth = 1.9;
   c.beginPath();
-  c.arc(p.x, p.y, variant === 'before' ? 10.5 : 8, 0, Math.PI * 2);
+  c.arc(p.x, p.y, variant === 'before' ? 11 : 8.5, 0, Math.PI * 2);
   c.stroke();
   c.restore();
 }
@@ -1723,23 +1779,34 @@ export function render(): void {
     const washing = isStackedWashing();
     const wash = washing ? stackedWashPreview() : null;
     if (!st.playback) {
-      const equipped = st.stacked.equipped;
+      const activeCards = getActiveStackedCards();
       const realm = rule.realmIndex;
+      const liveBoard = wash?.board ?? st.board;
+      const liveTrace = traceBoardNetwork(liveBoard);
       if (washing) {
-        drawStackedTrace(c, 0, st.board.length * SLOTS_PER_RING - 1, '#b0ece36f', 1.6);
-        const before = forecastDaoArts(st.board, equipped, realm);
+        drawStackedTrace(c, 0, st.board.length * SLOTS_PER_RING - 1, '#b0ece352', 1.3);
+        drawNetworkEdges(c, liveTrace.edges, 0.95);
+        const before = forecastDaoArts(st.board, activeCards, realm);
         if (wash) {
-          const changes = compareDaoArtPaths(before, forecastDaoArts(wash.board, equipped, realm), wash.target);
+          const changes = compareDaoArtPaths(before, forecastDaoArts(wash.board, activeCards, realm), wash.target);
           for (const change of changes) if (change.before) drawDaoArtPath(c, change.before, 'before');
           for (const change of changes) if (change.after) drawDaoArtPath(c, change.after, 'after');
         } else {
           for (const match of before) drawDaoArtPath(c, match, 'before');
         }
       } else {
-        const id = st.stacked.inspectedItem;
-        const ids = id && !equipped.includes(id) ? [id] : equipped;
-        const matches = id ? forecastDaoArts(st.board, ids, realm).filter(match => match.art.id === id) : [];
-        drawInspectedDaoArt(c, matches, `${id}:${st.board.length}`);
+        drawNetworkEdges(c, liveTrace.edges, 0.65);
+        const idOrUid = st.stacked.inspectedItem;
+        if (idOrUid) {
+          const card = getCardByUid(st.stacked.deckState, idOrUid);
+          const evalItems = card
+            ? (st.stacked.deckState.active.includes(card.uid) ? activeCards : [card])
+            : [idOrUid];
+          const matches = forecastDaoArts(st.board, evalItems, realm).filter(m =>
+            card ? m.cardUid === card.uid || m.art.id === card.artId : m.art.id === idOrUid,
+          );
+          drawInspectedDaoArt(c, matches, `${idOrUid}:${st.board.length}`);
+        }
       }
       for (const [ring, track] of (wash?.board ?? st.board).entries()) {
         if (!washing && ring === activeRing) continue;
@@ -1762,7 +1829,18 @@ export function render(): void {
       }
       nodes.sort((a, b) => a.y - b.y);
       for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
-    }    const target = washing ? st.stacked.reward?.draft.target : null;
+    }    const swapFrom = washing ? st.stacked.reward?.draft.swapFrom : null;
+    if (swapFrom) {
+      const p = slotPos(swapFrom.ring, swapFrom.slot);
+      c.save();
+      c.strokeStyle = '#ffd488';
+      c.lineWidth = 2.8;
+      c.beginPath();
+      c.arc(p.x, p.y, 15, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
+    const target = washing ? st.stacked.reward?.draft.target : null;
     if (target) {
       const p = slotPos(target.ring, target.slot);
       c.save();

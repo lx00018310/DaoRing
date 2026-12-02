@@ -36,9 +36,21 @@ export interface SimulationOptions {
   fullCycleMode?: boolean;
   /** 天材地宝与双层组合汇总加成（玩家与对称魔修共享） */
   treasureMods?: TreasureModifiers;
-  /** 主光晕走满每环，升维不跳眼，逆流只回气。 */
+  /** 主光晕走满每环，升维不跳眼，逆流只回气（接入 networkLeapTargets 后支持动态网络跃迁）。 */
   continuousRings?: boolean;
-  mainReleaseBoost?: (pulse: EnergyPulse) => { multiplier: number; label: string } | undefined;
+  /** 动态道运网络：源节点线性索引 -> 跃迁目标 */
+  networkLeapTargets?: ReadonlyMap<number, { ring: number; slot: number }>;
+  /** 动态道运网络：源节点线性索引 -> 分光支脉目标 */
+  networkBranchTargets?: ReadonlyMap<number, { ring: number; slot: number }>;
+  /** 动态道运网络：源节点线性索引 -> 共鸣同纹邻接数 */
+  networkResonanceCounts?: ReadonlyMap<number, number>;
+  mainReleaseBoost?: (pulse: EnergyPulse) => {
+    multiplier: number;
+    label: string;
+    baseQiAdd?: number;
+    multAdd?: number;
+  } | undefined;
+  branchReleaseBoost?: (pulse: EnergyPulse) => { multiplier: number; label: string } | undefined;
   onMainRune?: (
     pulse: EnergyPulse, node: DaoRhyme,
     emit: (action: string, detail: string, fields?: Partial<SimulationLogEntry>) => void,
@@ -142,6 +154,7 @@ export function simulateBoardTick(
     initPulse.ttl = Math.max(initPulse.ttl, unlockedRings * 18 + 32);
   }
   const activeQueue: EnergyPulse[] = [initPulse];
+  const usedNetworkLeaps = new Set<number>();
   let totalSpawned = 1;
   let turnQiGenerated = 0;
   let releasedCount = 0;
@@ -202,10 +215,14 @@ export function simulateBoardTick(
           }
           // 同环纯色共鸣与天材地宝总威压倍率
           factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
-          const boost = pulse.id === 'P0' ? options.mainReleaseBoost?.(pulse) : undefined;
+          const mainBoost = pulse.id === 'P0' ? options.mainReleaseBoost?.(pulse) : undefined;
+          const branchBoost = pulse.id !== 'P0' ? options.branchReleaseBoost?.(pulse) : undefined;
+          const boost = mainBoost ?? branchBoost;
+          const effBaseQi = pulse.baseQi + (mainBoost?.baseQiAdd ?? 0);
+          const effMult = pulse.multiplier + (mainBoost?.multAdd ?? 0);
           factor *= boost?.multiplier ?? 1;
 
-          const qi = Math.floor(pulse.baseQi * pulse.multiplier * factor);
+          const qi = Math.floor(effBaseQi * effMult * factor);
           turnQiGenerated += qi;
           releasedCount += 1;
           const effectName = boost ? `${node.name} · ${boost.label}` : node.name;
@@ -258,10 +275,13 @@ export function simulateBoardTick(
           break;
         }
         case 'RESONANCE': {
-          const gain = (params.multiplierPerJump ?? 0) * pulse.jumpCount * resonanceFactor;
+          const curLinearIdx = pulse.ringIdx * ring.maxSlots + pulse.slotIdx;
+          const netLinks = continuous ? (options.networkResonanceCounts?.get(curLinearIdx) ?? 0) : 0;
+          const gain = (params.multiplierPerJump ?? 0) * (pulse.jumpCount + netLinks) * resonanceFactor;
           pulse.multiplier += gain;
-          log(pulse, 'AMPLIFY', `${node.name}${ringResonance.isMono ? '【共鸣】' : ''} · 升环${pulse.jumpCount}次 · 倍率+${gain.toFixed(2)}→${pulse.multiplier.toFixed(2)}`, {
+          log(pulse, 'AMPLIFY', `${node.name}${ringResonance.isMono ? '【共鸣】' : ''}${netLinks > 0 ? ` · 邻域共鸣${netLinks}眼` : ` · 升环${pulse.jumpCount}次`} · 倍率+${gain.toFixed(2)}→${pulse.multiplier.toFixed(2)}`, {
             multiplierDelta: gain,
+            ...(continuous && { sourceRing: pulse.ringIdx, effectName: netLinks > 0 ? `共鸣枢(${netLinks}连)` : node.name, configId: node.configId }),
           });
           break;
         }
@@ -272,6 +292,31 @@ export function simulateBoardTick(
           if (continuous) {
             const gain = Math.min(1.25, (params.jumpMultFactor ?? 1) - 0.85);
             pulse.multiplier += gain;
+            const curLinearIdx = pulse.ringIdx * ring.maxSlots + pulse.slotIdx;
+            const netTarget = pulse.id === 'P0' ? options.networkLeapTargets?.get(curLinearIdx) : undefined;
+            if (netTarget && !usedNetworkLeaps.has(curLinearIdx) && netTarget.ring < unlockedRings) {
+              usedNetworkLeaps.add(curLinearIdx);
+              const fromR = pulse.ringIdx;
+              const fromS = pulse.slotIdx;
+              pulse.ringIdx = netTarget.ring;
+              pulse.slotIdx = netTarget.slot;
+              pulse.stepsInCurrentRing = netTarget.slot;
+              pulse.jumpCount += 1;
+              forcedCrossRing = true;
+              skipTtlDecay = true;
+              log(pulse, 'FORCE_JUMP', `跃迁架桥→第${netTarget.ring + 1}环${netTarget.slot + 1}眼 · 倍率+${gain.toFixed(2)}`, {
+                fromRing: fromR,
+                fromSlot: fromS,
+                toRing: netTarget.ring,
+                toSlot: netTarget.slot,
+                baseQiDelta: params.baseQiBonus ?? 0,
+                multiplierDelta: gain,
+                sourceRing: fromR,
+                effectName: '跃迁架桥',
+                configId: node.configId,
+              });
+              break;
+            }
             log(pulse, 'AMPLIFY', '升维蓄势', {
               baseQiDelta: params.baseQiBonus, multiplierDelta: gain,
               sourceRing: pulse.ringIdx, effectName: '升维蓄势', configId: node.configId,
@@ -342,10 +387,12 @@ export function simulateBoardTick(
         }
         case 'REVERSE_FLOW': {
           if (continuous) {
-            const added = 6 + node.level * 4;
+            const added = 10 + node.level * 5;
+            const multGain = Number((0.18 + node.level * 0.08).toFixed(2));
             pulse.baseQi += added;
-            log(pulse, 'AMPLIFY', '逆流回气', {
-              baseQiDelta: added, sourceRing: pulse.ringIdx, effectName: '逆流回气', configId: node.configId,
+            pulse.multiplier += multGain;
+            log(pulse, 'AMPLIFY', `回溯重鸣 · 气+${added} 倍率+${multGain}`, {
+              baseQiDelta: added, multiplierDelta: multGain, sourceRing: pulse.ringIdx, effectName: '回溯重鸣', configId: node.configId,
             });
             break;
           }
@@ -392,9 +439,11 @@ export function simulateBoardTick(
               break;
             }
             const offset = 1 + i;
-            const targetRing = continuous ? pulse.ringIdx + Math.floor((pulse.slotIdx + offset) / ring.maxSlots) : pulse.ringIdx;
+            const curLinearIdx = pulse.ringIdx * ring.maxSlots + pulse.slotIdx;
+            const customBranch = continuous && i === 0 ? options.networkBranchTargets?.get(curLinearIdx) : undefined;
+            const targetRing = customBranch ? customBranch.ring : (continuous ? pulse.ringIdx + Math.floor((pulse.slotIdx + offset) / ring.maxSlots) : pulse.ringIdx);
             if (continuous && targetRing >= unlockedRings) break;
-            const sIdx = (pulse.slotIdx + offset) % ring.maxSlots;
+            const sIdx = customBranch ? customBranch.slot : (pulse.slotIdx + offset) % ring.maxSlots;
             const cloneId = `P${totalSpawned}`;
             const clone: EnergyPulse = {
               ...pulse,

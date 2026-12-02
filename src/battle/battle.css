@@ -1488,3 +1488,108 @@ html, body {
 .manga-climax.tier-mythic .manga-speedburst { background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255, 232, 132, 0.26) 0deg 3deg, transparent 3deg 8deg); }
 .manga-climax.tier-mythic .manga-center-seal { border-color: #fff4b8; background: linear-gradient(135deg, #4a1c08, #1c2c38); box-shadow: 0 0 0 5px #080b0f, 0 0 110px rgba(255, 224, 112, 1); }
 .manga-climax.foe-turn { background: radial-gradient(circle at 50% 50%, rgba(56, 10, 18, 0.78), rgba(8, 2, 6, 0.94)); }
+
+/* === DaoRing 108-Node Network & Dao Fa Deck-Building Additions === */
+.net-stat {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #8ee8ff;
+  background: rgba(14, 36, 48, 0.82);
+  border: 1px solid rgba(125, 230, 255, 0.35);
+}
+
+.deck-mini-tools {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: 6px;
+}
+
+.deck-tool-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.stack-item.upgraded {
+  box-shadow: 0 0 12px rgba(255, 214, 122, 0.45);
+  border-color: rgba(255, 214, 122, 0.78);
+}
+
+.arch-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(8, 20, 26, 0.7);
+  color: #cfece6;
+}
+
+.lv-badge {
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 214, 122, 0.22);
+  color: #ffe294;
+}
+
+.deck-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.deck-inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin: 12px 0;
+}
+
+.deck-inspect-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(12, 26, 34, 0.88);
+  border: 1px solid rgba(130, 227, 195, 0.24);
+  text-align: left;
+  font-size: 12px;
+}
+
+.deck-inspect-card.upgraded {
+  border-color: rgba(255, 214, 122, 0.65);
+}
+
+.deck-card-zone {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #8fd4c4;
+}
+
+.market-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.market-actions-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 12px;
+}
+
+.wash-net-diff {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #9ce8ff;
+  margin: 6px 0;
+}

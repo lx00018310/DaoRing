@@ -158,6 +158,22 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
     }
     if (st.stacked) {
       if (washing) {
+        const draft = st.stacked.reward?.draft;
+        if (draft?.mode === 'swap') {
+          const sameAsFrom = draft.swapFrom && draft.swapFrom.ring === hit.ring && draft.swapFrom.slot === hit.slot;
+          if (!draft.swapFrom) {
+            setStackedWashDraft({ swapFrom: hit, target: null });
+          } else if (sameAsFrom) {
+            setStackedWashDraft({ swapFrom: null, target: null });
+          } else if (!draft.target) {
+            setStackedWashDraft({ target: hit });
+          } else {
+            setStackedWashDraft({ swapFrom: hit, target: null });
+          }
+          setInspectedSlot(hit);
+          cb.onWashTarget();
+          return;
+        }
         if (setStackedWashDraft({ target: hit })) {
           setInspectedSlot(hit);
           cb.onWashTarget();

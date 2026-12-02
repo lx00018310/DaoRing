@@ -41,6 +41,12 @@ import {
   activeRunRings, createRunRings, daoArtShopPrice, drawDaoArts, drawWashOffers, daoArtLimit, simulateStackedRings,
   stackedInitialPower, stackedStageRule, type WashOffer,
 } from './stackedRings';
+import {
+  addCardToDeck, createStarterDeck, cycleTurnHand, getCardByUid, getDaoArtDef, marketCardPrice,
+  marketRemovePrice, marketRerollPrice, marketUpgradePrice, mulliganDeckHand, removeCardFromDeck,
+  rollMarketOffers, startStageDeck, toggleDeckActiveCard, upgradeCardInDeck,
+  type DaoArtCard, type DaoDeckState, type MarketState,
+} from './daoDeck';
 
 export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 
@@ -176,20 +182,25 @@ export interface BattleStateSnapshot {
   readonly stacked: StackedFormation | null;
 }
 
-interface StackedReward {
+export interface StackedReward {
   washOffers: WashOffer[];
   washed: WashOffer | null;
   final: boolean;
-  draft: { offerId: string | null; target: SlotRef | null };
+  draft: { mode: 'recast' | 'swap'; offerId: string | null; target: SlotRef | null; swapFrom: SlotRef | null };
   shop: string[] | null;
   purchased: string | null;
+  market: MarketState | null;
 }
 
-interface StackedFormation {
+export interface StackedFormation {
   rings: RingTrack[];
   layer: number;
+  /** 兼容视图：卡组内所有道法 ID 列表 */
   owned: string[];
+  /** 兼容视图：当前运用中的道法 ID 列表 */
   equipped: string[];
+  /** 完整道法卡组与抽牌/手牌/弃牌/运用状态 */
+  deckState: DaoDeckState;
   opening: string[];
   openingRevealed: boolean;
   inspectedItem: string | null;
@@ -330,22 +341,54 @@ function resetRunProgress(preview: boolean): void {
   stacked = null;
 }
 
+function stackedHandSize(): number {
+  const blessings = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
+  return Math.min(6, 4 + blessings.initialHand);
+}
+
+function syncDeckViews(formation: StackedFormation): void {
+  formation.owned = formation.deckState.deck.map(c => c.artId);
+  formation.equipped = formation.deckState.active
+    .map(uid => getCardByUid(formation.deckState, uid)?.artId)
+    .filter((id): id is string => !!id);
+}
+
+export function getActiveStackedCards(): DaoArtCard[] {
+  if (!stacked) return [];
+  return stacked.deckState.active
+    .map(uid => getCardByUid(stacked!.deckState, uid))
+    .filter((c): c is DaoArtCard => !!c);
+}
+
 function createStackedFormation(rng: () => number, isPreview: boolean): void {
   const rings = createRunRings(rng);
   const rule = stackedStageRule(stageIndex);
   const blessings = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
   board = activeRunRings(rings, rule.unlockedRings);
-  const owned: string[] = [];
+
+  const deckState = createStarterDeck(board, rng);
   if (isPreview) {
-    for (let slot = 0; slot < daoArtLimit(rule.realmIndex) - 1; slot++) {
-      owned.push(drawDaoArts(board, owned, rng)[0]);
-    }
+    // 跳关预览时按境界补充进阶道法
+    const extraCount = Math.min(4, rule.realmIndex + 1);
+    const extras = rollMarketOffers(board, deckState.deck.map(c => c.artId), rng, extraCount);
+    for (const artId of extras) addCardToDeck(deckState, artId, rule.realmIndex >= 2 ? 2 : 1);
   }
+  const limit = daoArtLimit(rule.realmIndex);
+  startStageDeck(deckState, stackedHandSize(), limit, board, rule.realmIndex, rng);
+
+  const opening = drawDaoArts(board, deckState.deck.map(c => c.artId), rng, true, 3);
   stacked = {
-    rings, layer: board.length - 1, owned, equipped: [...owned],
-    opening: drawDaoArts(board, owned, rng, !isPreview, 3 + (isPreview ? 0 : blessings.initialHand)),
-    openingRevealed: false, inspectedItem: null, reward: null,
+    rings,
+    layer: board.length - 1,
+    owned: [],
+    equipped: [],
+    deckState,
+    opening: isPreview ? [] : opening,
+    openingRevealed: false,
+    inspectedItem: null,
+    reward: null,
   };
+  syncDeckViews(stacked);
   hand = [];
   treasures = [];
   const startingReserve = isPreview ? Math.max(125, Math.round(rule.foePowerTarget * 0.8)) : 125;
@@ -361,26 +404,54 @@ export function setStackedLayer(layer: number): boolean {
   return true;
 }
 
-export function inspectStackedItem(id: string | null): void {
+export function inspectStackedItem(idOrUid: string | null): void {
   if (!stacked || playback || runStatus !== 'PLAYING') return;
-  if (id === null || stacked.owned.includes(id) || stacked.opening.includes(id)) stacked.inspectedItem = id;
-}
-
-export function toggleStackedItem(id: string): boolean {
-  if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.owned.includes(id)) return false;
-  if (stacked.equipped.includes(id)) {
-    stacked.equipped = stacked.equipped.filter(item => item !== id);
-    return true;
+  if (
+    idOrUid === null ||
+    stacked.opening.includes(idOrUid) ||
+    stacked.owned.includes(idOrUid) ||
+    stacked.deckState.deck.some(c => c.uid === idOrUid)
+  ) {
+    stacked.inspectedItem = idOrUid;
   }
-  if (stacked.equipped.length >= daoArtLimit(currentRule().realmIndex)) return false;
-  stacked.equipped.push(id);
-  return true;
 }
 
-export function claimStackedItem(id: string): boolean {
-  if (!stacked?.openingRevealed || playback || runStatus !== 'PLAYING' || !stacked.opening.includes(id)) return false;
+export function toggleStackedItem(uidOrArtId: string): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING') return false;
+  const limit = daoArtLimit(currentRule().realmIndex);
+  // 支持传入卡组实例 uid 或道法 artId
+  const targetUid = stacked.deckState.hand.includes(uidOrArtId)
+    ? uidOrArtId
+    : stacked.deckState.hand.find(uid => getCardByUid(stacked!.deckState, uid)?.artId === uidOrArtId);
+  if (!targetUid) return false;
+  const ok = toggleDeckActiveCard(stacked.deckState, targetUid, limit);
+  if (ok) syncDeckViews(stacked);
+  return ok;
+}
+
+export function mulliganStackedHand(rng: () => number = Math.random): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING' || stacked.opening.length > 0) return false;
+  const rule = currentRule();
+  const ok = mulliganDeckHand(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
+  if (ok) {
+    stacked.inspectedItem = null;
+    syncDeckViews(stacked);
+  }
+  return ok;
+}
+
+export function claimStackedItem(artId: string): boolean {
+  if (!stacked?.openingRevealed || playback || runStatus !== 'PLAYING' || !stacked.opening.includes(artId)) return false;
   stacked.opening = [];
-  learnDaoArt(stacked, id, currentRule().realmIndex);
+  const card = addCardToDeck(stacked.deckState, artId, 1);
+  // 开局参悟所得立即入手，若运用位有空则直接启用
+  stacked.deckState.hand.push(card.uid);
+  const limit = daoArtLimit(currentRule().realmIndex);
+  if (stacked.deckState.active.length < limit) {
+    stacked.deckState.active.push(card.uid);
+  }
+  stacked.inspectedItem = card.uid;
+  syncDeckViews(stacked);
   return true;
 }
 
@@ -388,12 +459,6 @@ export function revealOpeningDaoArts(): boolean {
   if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.opening.length || stacked.openingRevealed) return false;
   stacked.openingRevealed = true;
   return true;
-}
-
-function learnDaoArt(stacked: StackedFormation, id: string, realm: number): void {
-  stacked.owned.push(id);
-  if (stacked.equipped.length < daoArtLimit(realm)) stacked.equipped.push(id);
-  stacked.inspectedItem = id;
 }
 
 export function stackedNextBoard(): readonly RingTrack[] {
@@ -404,18 +469,42 @@ export function isStackedWashing(): boolean {
   return runStatus === 'REWARD' && !!stacked?.reward && !stacked.reward.washed;
 }
 
+function isValidSlotRef(ref: SlotRef | null | undefined): boolean {
+  if (!ref) return true;
+  return !!board[ref.ring] && Number.isInteger(ref.slot) && ref.slot >= 0 && ref.slot < SLOTS_PER_RING;
+}
+
 export function setStackedWashDraft(partial: Partial<StackedReward['draft']>): boolean {
   if (!isStackedWashing() || !stacked?.reward) return false;
   if (partial.offerId && !stacked.reward.washOffers.some(offer => offer.id === partial.offerId)) return false;
-  const ref = partial.target;
-  if (ref && (!board[ref.ring] || !Number.isInteger(ref.slot) || ref.slot < 0 || ref.slot >= SLOTS_PER_RING)) return false;
+  if (!isValidSlotRef(partial.target) || !isValidSlotRef(partial.swapFrom)) return false;
+  if (partial.mode && partial.mode !== stacked.reward.draft.mode) {
+    stacked.reward.draft.target = null;
+    stacked.reward.draft.swapFrom = null;
+  }
   Object.assign(stacked.reward.draft, partial);
   return true;
 }
 
-export function stackedWashPreview(): { target: SlotRef; offer: WashOffer; board: RingTrack[] } | null {
+export function stackedWashPreview(): {
+  mode: 'recast' | 'swap';
+  target: SlotRef;
+  swapFrom?: SlotRef;
+  offer?: WashOffer;
+  board: RingTrack[];
+} | null {
   if (!isStackedWashing() || !stacked?.reward) return null;
-  const { offerId, target } = stacked.reward.draft;
+  const { mode, offerId, target, swapFrom } = stacked.reward.draft;
+  if (mode === 'swap') {
+    if (!swapFrom || !target) return null;
+    if (swapFrom.ring === target.ring && swapFrom.slot === target.slot) return null;
+    const preview = board.map(r => ({ ...r, slots: [...r.slots] }));
+    const a = preview[swapFrom.ring].slots[swapFrom.slot];
+    const b = preview[target.ring].slots[target.slot];
+    preview[swapFrom.ring].slots[swapFrom.slot] = b;
+    preview[target.ring].slots[target.slot] = a;
+    return { mode: 'swap', target, swapFrom, board: preview };
+  }
   const offer = stacked.reward.washOffers.find(option => option.id === offerId);
   if (!target || !offer) return null;
   const preview = [...board];
@@ -423,12 +512,22 @@ export function stackedWashPreview(): { target: SlotRef; offer: WashOffer; board
   const slots = [...ring.slots];
   slots[target.slot] = offer.dao;
   preview[target.ring] = { ...ring, slots };
-  return { target, offer, board: preview };
+  return { mode: 'recast', target, offer, board: preview };
 }
 
 export function commitStackedWash(): boolean {
   const preview = stackedWashPreview();
   if (!preview || !stacked?.reward) return false;
+  if (preview.mode === 'swap' && preview.swapFrom) {
+    const a = board[preview.swapFrom.ring].slots[preview.swapFrom.slot];
+    const b = board[preview.target.ring].slots[preview.target.slot];
+    board[preview.swapFrom.ring].slots[preview.swapFrom.slot] = b;
+    board[preview.target.ring].slots[preview.target.slot] = a;
+    const representative = a ?? b ?? stacked.reward.washOffers[0].dao;
+    stacked.reward.washed = { id: 'wash-swap', dao: representative, roleLabel: '移位洗髓' };
+    return true;
+  }
+  if (!preview.offer) return false;
   board[preview.target.ring].slots[preview.target.slot] = preview.offer.dao;
   stacked.reward.washed = preview.offer;
   return true;
@@ -436,20 +535,76 @@ export function commitStackedWash(): boolean {
 
 export function drawStackedShop(rng: () => number = Math.random): boolean {
   const reward = stacked?.reward;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.shop) return false;
-  reward.shop = drawDaoArts(stackedNextBoard(), stacked.owned, rng);
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.market) return false;
+  const offers = rollMarketOffers(stackedNextBoard(), stacked.owned, rng, 3);
+  reward.shop = offers;
+  reward.market = {
+    offers,
+    boughtIds: [],
+    rerollsUsed: 0,
+    upgradedUid: null,
+    removedUid: null,
+  };
   return true;
 }
 
-export function buyStackedDaoArt(id: string): boolean {
+export function buyStackedDaoArt(artId: string): boolean {
   const reward = stacked?.reward;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.purchased
-    || !reward.shop?.includes(id) || stacked.owned.includes(id)) return false;
-  const price = daoArtShopPrice(stageIndex);
+  const market = reward?.market;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market) return false;
+  if (!market.offers.includes(artId) || market.boughtIds.includes(artId)) return false;
+  const art = getDaoArtDef(artId);
+  const price = marketCardPrice(stageIndex, art.rarity, daoArtShopPrice(stageIndex));
   if (qi <= price) return false;
   qi -= price;
-  reward.purchased = id;
-  learnDaoArt(stacked, id, stackedStageRule(stageIndex + 1).realmIndex);
+  market.boughtIds.push(artId);
+  reward.purchased = artId;
+  addCardToDeck(stacked.deckState, artId, 1);
+  syncDeckViews(stacked);
+  return true;
+}
+
+export function rerollStackedMarket(rng: () => number = Math.random): boolean {
+  const reward = stacked?.reward;
+  const market = reward?.market;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market) return false;
+  const price = marketRerollPrice(daoArtShopPrice(stageIndex), market.rerollsUsed);
+  if (qi <= price) return false;
+  qi -= price;
+  market.rerollsUsed += 1;
+  market.offers = rollMarketOffers(stackedNextBoard(), stacked.owned, rng, 3);
+  market.boughtIds = [];
+  reward.shop = market.offers;
+  return true;
+}
+
+export function upgradeStackedDeckCard(uid: string): boolean {
+  const reward = stacked?.reward;
+  const market = reward?.market;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market || market.upgradedUid) return false;
+  const card = getCardByUid(stacked.deckState, uid);
+  if (!card || card.level >= 2) return false;
+  const price = marketUpgradePrice(daoArtShopPrice(stageIndex));
+  if (qi <= price) return false;
+  qi -= price;
+  upgradeCardInDeck(stacked.deckState, uid);
+  market.upgradedUid = uid;
+  syncDeckViews(stacked);
+  return true;
+}
+
+export function removeStackedDeckCard(uid: string): boolean {
+  const reward = stacked?.reward;
+  const market = reward?.market;
+  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market || market.removedUid) return false;
+  if (stacked.deckState.deck.length <= 3) return false;
+  const price = marketRemovePrice(daoArtShopPrice(stageIndex));
+  if (qi <= price) return false;
+  const removed = removeCardFromDeck(stacked.deckState, uid);
+  if (!removed) return false;
+  qi -= price;
+  market.removedUid = uid;
+  syncDeckViews(stacked);
   return true;
 }
 
@@ -469,6 +624,9 @@ export function advanceStackedAfterReward(rng: () => number = Math.random): Stag
   qi += Math.round(rule.foePowerTarget * 0.12);
   maxQi = Math.max(maxQi, qi);
   stacked.reward = null;
+  // 新关卡洗牌并抽取起手手牌
+  startStageDeck(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
+  syncDeckViews(stacked);
   ledger = [];
   lastTurnSummary = null;
   hoveredSlot = inspectedSlot = null;
@@ -721,7 +879,10 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   lastTurnSummary = null;
 
   const playerEval = evaluateTreasures(treasures);
-  const layered = stacked && simulateStackedRings(board, stacked.equipped, stageIndex, rng);
+  const layered = stacked && simulateStackedRings(board, getActiveStackedCards(), stageIndex, rng);
+  if (layered && stacked) {
+    stacked.deckState.extraDrawNextTurn = layered.extraDrawEarned;
+  }
   const sim = layered || simulateBoardTick(board, rng, {
     relics: [...relics],
     fullCycleMode: true,
@@ -995,8 +1156,8 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
             const final = stageIndex === TOTAL_STAGES - 1;
             stacked.reward = {
               washOffers: drawWashOffers(stageIndex, rng), washed: null, final,
-              draft: { offerId: null, target: null },
-              shop: null, purchased: null,
+              draft: { mode: 'recast', offerId: null, target: null, swapFrom: null },
+              shop: null, purchased: null, market: null,
             };
           } else {
             pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
@@ -1007,6 +1168,12 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
         runStatus = 'FALLEN';
         cb.onPlaybackComplete(finalQi, 'FALLEN');
       } else {
+        if (stacked) {
+          const rule = currentRule();
+          cycleTurnHand(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
+          stacked.inspectedItem = null;
+          syncDeckViews(stacked);
+        }
         cb.onPlaybackComplete(finalQi, 'CONTINUE');
       }
     }
