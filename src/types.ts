@@ -6,7 +6,12 @@
 
 /** 道韵类别：传导 | 增幅 | 释放 */
 export type DaoCategory = 'CONDUCT' | 'AMPLIFY' | 'RELEASE';
-export type DaoSuit = 'mountain' | 'river' | 'star' | 'moon';
+export type DaoSuit = 'mountain' | 'river' | 'star' | 'moon' | 'thunder' | 'flame';
+
+export type RingEffect =
+  | { kind: 'gather'; amount: number }
+  | { kind: 'focus'; percent: number }
+  | { kind: 'split' | 'resonance' | 'rewind' };
 
 /** 效果种类（由配置 effect 字段驱动，引擎按此分派） */
 export type EffectKind =
@@ -28,6 +33,7 @@ export interface DaoRhyme {
   level: number;        // 等级 1 ~ 5
   description: string;
   suit?: DaoSuit;
+  ringEffect?: RingEffect;
 }
 
 /** 能量束对象（在阵盘上移动的实体） */

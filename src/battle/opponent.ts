@@ -7,9 +7,11 @@
 // ============================================================
 import { createDao } from '../config';
 import { simulateBoardTick } from '../engine';
-import type { DaoRhyme, RingTrack } from '../types';
+import type { DaoRhyme, DaoSuit, RingTrack } from '../types';
 import { FOE_CUTIN_STYLE, type FoeArt } from './foes';
-import { activeRunRings, createRunRings, forecastDaoArts, getDaoArt, DAO_ARTS, simulateStackedRings, stackedStageRule } from './stackedRings';
+import { activeRunRings, createRunRings, stackedStageRule } from './stackedRings';
+import { createDaoDeck, daoArtPower, drawDaoHand, type DaoArt, type DaoDeckState } from './daoDeck';
+import { traceDaoNetwork, type DaoNetworkTrace } from './daoNetwork';
 import {
   ALL_RECIPES,
   ALL_TREASURE_IDS,
@@ -40,7 +42,7 @@ export interface OpponentProfile {
   powerScale: number;
   isHighRollBoss: boolean;
   allDaos: DaoRhyme[];
-  stacked?: { stage: number; items: string[] };
+  stacked?: { deck: DaoDeckState; trace: DaoNetworkTrace; intent: DaoArt };
 }
 
 export interface OpponentTurnSim {
@@ -208,7 +210,7 @@ export function simulateOpponentTurn(
   opponent: OpponentProfile,
   rng: () => number = Math.random,
 ): OpponentTurnSim {
-  const sim = opponent.stacked ? simulateStackedRings(opponent.board, opponent.stacked.items, opponent.stacked.stage, rng) : simulateBoardTick(opponent.board, rng, {
+  const sim = simulateBoardTick(opponent.board, rng, {
     fullCycleMode: true,
     treasureMods: opponent.evaluation.modifiers,
   });
@@ -242,25 +244,54 @@ export function simulateOpponentTurn(
   };
 }
 
+export function drawStackedOpponentIntent(opponent: OpponentProfile, rng: () => number): void {
+  const formation = opponent.stacked!;
+  drawDaoHand(formation.deck, 3, rng);
+  formation.intent = formation.deck.hand.reduce((best, card) =>
+    daoArtPower(card, null, formation.trace) > daoArtPower(best, null, formation.trace) ? card : best,
+  );
+  opponent.skillName = formation.intent.name;
+}
+
 export function generateStackedOpponent(stage: number, rng: () => number): OpponentProfile {
   const rule = stackedStageRule(stage);
   const board = activeRunRings(createRunRings(rng), rule.unlockedRings);
-  const isHighRollBoss = stage >= 3 && rng() < 0.2;
-  const possibleItems = forecastDaoArts(board, DAO_ARTS.map(item => item.id));
-  const items = shuffle([...new Set(possibleItems.map(match => match.art.id))], rng).slice(0, 1 + Number(stage >= 3) + Number(isHighRollBoss));
-  const simulation = simulateStackedRings(board, items, stage, () => 0.48);
-  const rawPower = Math.max(18, simulation.turnQiGenerated);
+  const trace = traceDaoNetwork(board);
+  const deck = createDaoDeck(rng);
   const target = rule.foePowerTarget;
-  const estimatedPower = Math.round(Math.min(target * 0.64, Math.max(target * 0.27, rawPower * 0.65)));
-  const maxCultivation = Math.round(target * (0.84 + rng() * 0.27 + (isHighRollBoss ? 0.13 : 0)));
-  const displayName = isHighRollBoss ? `${rule.foeName} · ${pickOne(HIGH_ROLL_TITLES, rng)}` : rule.foeName;
+  const profile: OpponentProfile = {
+    id: nextStageUid('foe'), name: rule.foeName, foeArt: rule.foeArt, foeHue: rule.foeHue,
+    skillName: '', unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
+    cultivation: target, maxCultivation: target, estimatedPower: target, powerScale: 1, isHighRollBoss: false,
+    allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),
+    stacked: { trace, deck, intent: deck.drawPile[0] },
+  };
+  drawStackedOpponentIntent(profile, rng);
+  return profile;
+}
+
+export function simulateStackedOpponentTurn(opponent: OpponentProfile, opposingSuit: DaoSuit): OpponentTurnSim {
+  const { trace, intent } = opponent.stacked!;
   return {
-    id: nextStageUid('foe'), name: displayName, foeArt: rule.foeArt, foeHue: rule.foeHue,
-    skillName: items.length ? getDaoArt(items[0]).name : FOE_CUTIN_STYLE[rule.foeArt].skill,
-    unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
-    cultivation: maxCultivation, maxCultivation, estimatedPower, powerScale: estimatedPower / rawPower,
-    isHighRollBoss, allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),
-    stacked: { stage, items },
+    power: daoArtPower(intent, opposingSuit, trace),
+    skillName: intent.name,
+    attackCount: 1,
+    critCount: 0,
+    splitCount: 0,
+    jumpCount: 0,
+    attackKinds: [intent.kind],
+    evaluation: opponent.evaluation,
+  };
+}
+
+export function resolveDaoDuel(
+  playerPower: number, foePower: number, playerCult: number, foeCult: number,
+): { playerStrike: PlayerStrikeResult; foeStrike: FoeStrikeResult } {
+  const foeLoss = Math.min(foeCult, playerPower);
+  const playerLoss = Math.min(playerCult, foePower);
+  return {
+    playerStrike: { playerPower, foeLoss, playerGain: 0, drainRatio: 0, foeDefeated: foeLoss === foeCult },
+    foeStrike: { foePower, playerLoss, playerFallen: playerLoss === playerCult },
   };
 }
 

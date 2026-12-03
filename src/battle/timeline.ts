@@ -52,6 +52,7 @@ export type BeatKind =
   | 'reverse'
   | 'lucky'
   | 'release'
+  | 'ring-settle'
   | 'expire';
 
 export interface Beat {
@@ -184,7 +185,7 @@ export function buildTimeline(
       case 'REVERSE_FLOW': {
         const from = fromOf(entry);
         const to = toOf(entry);
-        beat('reverse', '逆流倒灌 · 步数回复', from ?? here);
+        beat('reverse', entry.effectName ?? '逆流倒灌 · 步数回复', from ?? here);
         if (from && to) {
           track.moves.push({ t, from, to, kind: 'reverse' });
           clocks.set(entry.pulseId, t + 1);
@@ -210,14 +211,16 @@ export function buildTimeline(
           clocks.set(childId, t + 1);
         });
         if (ids.length > 0) {
-          beat('split', entry.action === 'RELIC_CLONE' ? '太虚神行 · 分身' : `分光 ×${ids.length}`, here, { big: ids.length > 1 });
+          beat('split', entry.effectName ?? (entry.action === 'RELIC_CLONE' ? '太虚神行 · 分身' : `分光 ×${ids.length}`), here, { big: ids.length > 1 });
         }
         break;
       }
+      case 'RING_CHARGE':
       case 'AMPLIFY': {
-        let base = power.baseQi + (entry.baseQiDelta ?? 0);
+        const delta = entry.baseQiDelta ?? 0;
+        const accumulated = power.baseQi + delta;
+        const base = entry.action === 'RING_CHARGE' ? accumulated : Math.max(0, accumulated);
         const mult = (power.multiplier + (entry.multiplierDelta ?? 0)) * (entry.critFactor ?? 1) + (entry.critMultiplierDelta ?? 0);
-        base = Math.max(0, base);
         setPower(track, t, base, mult);
         if (entry.isCrit) {
           const effect = entry.critMultiplierDelta !== undefined
@@ -225,7 +228,7 @@ export function buildTimeline(
             : `×${(entry.critFactor ?? 1).toFixed(2)}`;
           beat('crit', `锋芒暴击 ${effect}`, here, { big: true });
         } else if (entry.baseQiDelta !== undefined) {
-          beat('amplify', `基础气 +${entry.baseQiDelta}`);
+          beat('amplify', `基础气 ${delta >= 0 ? '+' : ''}${delta}`);
         } else {
           beat('amplify', `倍率 +${(entry.multiplierDelta ?? 0).toFixed(2)}`);
         }
@@ -244,6 +247,13 @@ export function buildTimeline(
       case 'CRUISE_LUCKY':
         beat('lucky', '天衍神算 · 免耗步数');
         break;
+      case 'RING_SETTLE': {
+        const qi = entry.qiDelta ?? 0;
+        totalQi += qi;
+        beat('ring-settle', `${entry.detail} · ${Math.round(qi * 100) / 100}`, here, { qi });
+        track.end = { t, kind: 'expire', at: here };
+        break;
+      }
       case 'RELEASE': {
         const qi = entry.qiDelta ?? 0;
         totalQi += qi;
@@ -285,7 +295,7 @@ export function buildTimeline(
   }
   for (const beat of beats) beat.t = toPlaybackTime.get(beat.pulseId)?.(beat.t) ?? beat.t;
   beats.sort((a, b) => a.t - b.t || a.seq - b.seq);
-  return { pulses: [...tracks.values()], beats, maxT, totalQi, releaseCount, tickLimited };
+  return { pulses: [...tracks.values()], beats, maxT, totalQi: Math.max(0, totalQi), releaseCount, tickLimited };
 }
 
 /** 某股能量在第 u 拍（可为小数）所在的位置与当时的气势；已结束或未出生返回 null。 */

@@ -11,7 +11,7 @@
   </head>
   <body>
     <div id="stage">
-      <canvas id="cv" width="1600" height="900" aria-label="山川星月十二关斗法阵盘"></canvas>
+      <canvas id="cv" width="1600" height="900" aria-label="十二环一百零八眼六象阵盘"></canvas>
 
       <div class="hud-top">
         <div class="panel left-panel">
@@ -32,10 +32,10 @@
             <div id="relics-bar" class="relics-bar"></div>
           </div>
           <div class="tool-row">
-            <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近布阵</button>
+            <button type="button" class="cam-btn" id="btn-zoom">🔍 拉近阵盘</button>
             <button type="button" class="cam-btn" id="btn-autofill" hidden>⚡ 速布新环</button>
             <button type="button" class="cam-btn" id="btn-fuse" hidden disabled>✦ 三合一生阶</button>
-            <button type="button" class="cam-btn gold-btn" id="btn-spy" title="神识窥探魔修的阵盘与天材地宝">👁 窥探魔修</button>
+            <button type="button" class="cam-btn gold-btn" id="btn-spy" title="查看魔修阵盘与本轮道法">👁 窥探魔修</button>
             <button type="button" class="cam-btn" id="btn-ledger" disabled>逐眼战报</button>
             <button type="button" class="cam-btn" id="btn-flee" title="消耗少量修为遁走并重新搜寻本关魔修">💨 遁走换敌</button>
             <select id="jump-stage" class="stage-select" title="阅览其他关卡，此局不计功德">
@@ -68,34 +68,32 @@
             <div id="foe-treasures-bar" class="treasures-bar"></div>
           </div>
           <div class="score-row">
-            <span class="pill">基础气 <b id="calc-base">10</b></span>
+            <span class="pill">基础气 <b id="calc-base">0</b></span>
             <span class="pill gold">倍率 <b id="calc-mult">×1.00</b></span>
             <span id="total-qi">0</span>
           </div>
-          <div class="sub-tip" id="window-tip">当前 1 环（9 位）· 先攻吸纳实际伤害的 35% · 魔修存活则反攻</div>
-          <div class="sub-tip" id="stack-core" hidden></div>
+          <div class="sub-tip" id="window-tip">已开放 1 环 · 9 / 108 眼</div>
         </div>
       </div>
 
-      <div id="hint" role="status">点击阵眼查看道韵，抽取起手道法后运转周天。</div>
+      <div id="hint" role="status">选择一张道法，运转周天。</div>
       <div id="toast" aria-live="polite"></div>
       <div id="stack-details" hidden>
         <div id="ring-controls" aria-label="周天阵盘层级"></div>
         <div id="ring-description"></div>
       </div>
-      <aside id="wash-board" aria-label="阵盘洗髓" hidden></aside>
 
       <div id="dock">
         <div id="hand"></div>
-        <button type="button" id="btn-run" class="run-orb">周天</button>
+        <button type="button" id="btn-run" class="run-orb">出招</button>
       </div>
 
       <!-- 右侧实时攻击值面板（随每次道韵触发持续飙升） -->
       <aside id="live-atk-hud" class="live-atk-hud" aria-live="polite">
-        <div class="atk-kicker">本轮攻击值</div>
+        <div class="atk-kicker">周天蓄势</div>
         <div class="atk-num" id="live-atk-val">0</div>
-        <div class="atk-formula" id="live-atk-formula">气 10 × 1.00</div>
-        <div class="atk-sub" id="live-atk-sub">已蓄 0 招</div>
+        <div class="atk-formula" id="live-atk-formula">气 0 × 1.00</div>
+        <div class="atk-sub" id="live-atk-sub">待催动周天</div>
         <div class="atk-tags" id="live-atk-tags"></div>
       </aside>
 

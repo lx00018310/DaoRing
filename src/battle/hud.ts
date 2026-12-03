@@ -24,8 +24,9 @@ import {
   type BufferedAttack,
   type RunHighlights,
 } from './state';
-import { coreDescription, getDaoArt, daoArtDescription, stackedInitialPower, SUITS } from './stackedRings';
-import { openStackedShop, renderStackedControls, renderStackedWash } from './stackedHud';
+import { stackedInitialPower, stackedRuneLabel, stackedStageRule } from './stackedRings';
+import { ART_FORM_LABELS, SUITS } from './daoDeck';
+import { renderStackedControls } from './stackedHud';
 import type { ClashResult, OpponentProfile, OpponentTurnSim } from './opponent';
 import {
   findCraftableRecipesForCandidate,
@@ -57,7 +58,7 @@ export function setHint(html: string): void {
 }
 
 export function updateZoomButtonLabel(zoomIn: boolean): void {
-  $('btn-zoom').textContent = zoomIn ? '🔭 拉远全境' : '🔍 拉近布阵';
+  $('btn-zoom').textContent = zoomIn ? '🔭 拉远全境' : '🔍 拉近阵盘';
 }
 
 export function animateTotalCultivation(prev: number, next: number, crossedMilestone: number | null): void {
@@ -105,18 +106,18 @@ export function updateHud(base: number, mult: number, total: number): void {
 
   const retreat = st.stacked && (st.runStatus === 'REWARD' || st.runStatus === 'ASCENDED');
   $('stage').classList.toggle('retreat', !!retreat);
-  $('stage-title').textContent = retreat ? `云台 · ${rule.realmName}` : `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
+  $('stage-title').textContent = `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
   const coreBadge = $('core-badge');
-  coreBadge.textContent = rule.coreName
-    ? st.stacked ? `${rule.coreName} · ${rule.activeRingCount}环` : `${rule.coreName}已凝（锁 ${rule.lockedRings} 环）`
+  coreBadge.textContent = rule.coreName && !st.stacked
+    ? `${rule.coreName}已凝（锁 ${rule.lockedRings} 环）`
     : `${rule.realmName} · ${rule.activeRingCount} 环`;
-  coreBadge.title = st.stacked ? coreDescription(rule.realmIndex) : '';
 
   // 唯一核心数值：我方修为（血条 + 货币）
   const cultPct = Math.max(0, Math.min(100, (st.cultivation / Math.max(1, st.maxQi)) * 100));
   $('qi-fill').style.width = `${cultPct.toFixed(1)}%`;
   $('qi-txt').textContent = `${formatQi(st.cultivation)}`;
   const turnSpend = Math.min(rule.turnCost, Math.max(0, st.cultivation - 1));
+  $('cost-txt').hidden = !!st.stacked;
   $('cost-txt').textContent = `运阵耗 ${turnSpend}`;
 
   // 我方天材地宝 + 激活标签羁绊 + 本命仙宝
@@ -144,16 +145,15 @@ export function updateHud(base: number, mult: number, total: number): void {
     chips.push(c);
   }
   trBar.replaceChildren(...chips);
-  $('cult-label').textContent = st.stacked ? '在用道法' : '天材地宝';
+  $('cult-label').textContent = st.stacked ? '天赋' : '天材地宝';
   if (st.stacked) {
-    for (const id of st.stacked.equipped) {
-      const item = getDaoArt(id);
-      const chip = document.createElement('span');
-      chip.className = 'tr-chip';
-      chip.textContent = `${item.glyph} ${item.name}`;
-      chip.title = daoArtDescription(item);
-      trBar.append(chip);
-    }
+    const { label, strong, scores } = st.stacked.physique;
+    const chip = document.createElement('span');
+    chip.className = 'tr-chip';
+    const strengths = strong.map(({ suit }) => SUITS[suit].name).join('、');
+    chip.textContent = strengths ? `${label} · ${strengths}` : label;
+    chip.title = scores.map(({ suit, score }) => `${SUITS[suit].name} ${formatQi(Math.round(score))}`).join(' · ');
+    trBar.append(chip);
   }
 
   const relicBox = $('relics-bar');
@@ -174,6 +174,7 @@ export function updateHud(base: number, mult: number, total: number): void {
   const foePct = Math.max(0, Math.min(100, (foe.cultivation / Math.max(1, foe.maxCultivation)) * 100));
   $('foe-fill').style.width = `${foePct.toFixed(1)}%`;
   const ringLead = foe.unlockedRings > rule.unlockedRings ? '领先 1 环' : '双方同环';
+  $('foe-ring-badge').hidden = !!foe.stacked;
   $('foe-ring-badge').textContent = `${ringLead} · ${foe.unlockedRings} 环 · 估威 ${formatQi(foe.estimatedPower)}`;
 
   const foeTrBar = $('foe-treasures-bar');
@@ -193,15 +194,14 @@ ${t.description}`
     }),
   );
   if (foe.stacked) {
-    for (const id of foe.stacked.items) {
-      const item = getDaoArt(id);
-      const chip = document.createElement('span');
-      chip.className = 'tr-chip';
-      chip.textContent = `${item.glyph} ${item.name}`;
-      chip.title = daoArtDescription(item);
-      chip.onclick = openSpyModal;
-      foeTrBar.append(chip);
-    }
+    const art = foe.stacked.intent;
+    const suit = SUITS[art.suit];
+    const chip = document.createElement('span');
+    chip.className = 'tr-chip';
+    chip.style.color = suit.color;
+    chip.textContent = `魔修将出 ${suit.mark} ${suit.name} · ${art.name}`;
+    chip.title = ART_FORM_LABELS[art.form];
+    foeTrBar.append(chip);
   }
 
   updateBattleScore(base, mult, total);
@@ -209,16 +209,10 @@ ${t.description}`
   const drainPct = Math.round(Math.min(60, (0.35 + (ev.modifiers.drainRatioBonus ?? 0)) * 100));
   const activeSlots = rule.activeRingCount * SLOTS_PER_RING;
   $('window-tip').textContent = `活跃 ${rule.activeRingCount} 环（${activeSlots} 位）· 先攻吸纳实际伤害的 ${drainPct}% · 魔修存活则反攻`;
-  const coreHud = $('stack-core');
-  coreHud.hidden = !st.stacked;
-  if (st.stacked) {
-    $('window-tip').textContent = st.playback ? `第 ${st.playback.activeAnimRing + 1} / ${rule.activeRingCount} 环 · 走满后齐射`
-      : `${rule.activeRingCount}环 · ${rule.activeRingCount * SLOTS_PER_RING}眼 · 悬停道法查看路径`;
-    coreHud.textContent = coreDescription(rule.realmIndex) || '同花色连到万剑或灵爆 · 在用道法强化出招';
-  }
+  if (st.stacked) $('window-tip').textContent = `已开放 ${rule.activeRingCount} 环 · ${activeSlots} / 108 眼`;
 
   const locked = !!st.playback || st.runStatus !== 'PLAYING';
-  $<HTMLButtonElement>('btn-run').disabled = locked || !!st.stacked?.opening.length;
+  $<HTMLButtonElement>('btn-run').disabled = locked || (!!st.stacked && !st.stacked.selectedArt);
   $<HTMLButtonElement>('btn-fuse').disabled = locked || !findTripleFusion();
   $<HTMLButtonElement>('btn-autofill').disabled = locked || st.hand.length === 0;
   $('btn-fuse').hidden = $('btn-autofill').hidden = !!st.stacked;
@@ -227,6 +221,7 @@ ${t.description}`
   $<HTMLSelectElement>('jump-stage').disabled = locked;
   $<HTMLButtonElement>('btn-spy').disabled = locked;
   const fleeBtn = $<HTMLButtonElement>('btn-flee');
+  fleeBtn.hidden = !!st.stacked;
   fleeBtn.textContent = `💨 遁走(-${formatQi(st.fleeCost)}修为)`;
   fleeBtn.disabled = locked || st.cultivation <= st.fleeCost;
 }
@@ -237,7 +232,7 @@ export function openStackedLedger(): void {
   if (!st.stacked || st.playback || st.runStatus !== 'PLAYING' || !st.ledger.length || !modal.hidden) return;
   modal.innerHTML = `<div class="modal-card">
     <div class="modal-head-row"><h2>逐眼战报</h2><button class="cam-btn" id="close-ledger">返回阵盘</button></div>
-    <p>本轮齐射威压 ${formatQi(st.lastTurnSummary?.totalQi ?? 0)}</p>
+    <p>本轮道法威力 ${formatQi(st.lastTurnSummary?.totalQi ?? 0)}</p>
     <ol class="stack-ledger">${st.ledger.map(entry => `<li><span>${entry.label}</span><strong>${entry.delta}</strong></li>`).join('')}</ol>
   </div>`;
   const close = modal.querySelector<HTMLButtonElement>('#close-ledger')!;
@@ -258,10 +253,9 @@ export function renderHand(): void {
   $('stack-details').hidden = !st.stacked;
   handEl.classList.toggle('stack-hand', !!st.stacked);
   if (st.stacked) {
-    renderStackedControls(handEl, $('ring-controls'), $('ring-description'), toast, () => {
-      const power = stackedInitialPower(st.stageIndex);
+    renderStackedControls(handEl, $('ring-controls'), $('ring-description'), () => {
+      const power = stackedInitialPower;
       updateHud(power.base, power.mult, 0);
-      renderHand();
     });
     return;
   }
@@ -334,7 +328,7 @@ export function openSpyModal(): void {
       const slots = r.slots
         .map((n, idx) =>
           n
-            ? `<span class="spy-slot" style="color:${n.suit ? SUITS[n.suit].color : CATEGORY_HEX[n.category]};border-color:rgba(${CATEGORY_RGB[n.category]},0.5)">${idx + 1}.${n.suit ? SUITS[n.suit].mark + ' ' : ''}${shortName(n)}${ROMAN[n.level]}</span>`
+            ? `<span class="spy-slot" style="color:${n.suit ? SUITS[n.suit].color : CATEGORY_HEX[n.category]};border-color:rgba(${CATEGORY_RGB[n.category]},0.5)">${idx + 1}.${n.suit ? SUITS[n.suit].mark + ' ' : ''}${n.ringEffect ? stackedRuneLabel(n.ringEffect) : shortName(n) + ROMAN[n.level]}</span>`
             : `<span class="spy-slot" style="opacity:0.36">${idx + 1}.空</span>`,
         )
         .join('');
@@ -353,14 +347,12 @@ export function openSpyModal(): void {
         <button type="button" class="primary-btn" id="btn-close-spy" style="margin-top:0;">收回神识</button>
       </div>
       <div style="font-size:13px;color:#a8d0cc;">
-        魔修阵盘（共 <b>${foe.unlockedRings}</b> 环）· 当前修为 <b>${formatQi(foe.cultivation)}</b> · 预估单轮威压 <b>${formatQi(foe.estimatedPower)}</b>
+        魔修阵盘（共 <b>${foe.unlockedRings}</b> 环）· 当前修为 <b>${formatQi(foe.cultivation)}</b>${foe.stacked ? '' : ` · 预估单轮威压 <b>${formatQi(foe.estimatedPower)}</b>`}
       </div>
       ${forgedBanner}
-      <div class="loot-sec-title">${foe.stacked ? '魔修道法' : '魔修携带的天材地宝'}</div>
-      <div class="loot-grid">${foe.stacked ? foe.stacked.items.map(id => {
-        const item = getDaoArt(id);
-        return `<div class="loot-card"><b>${item.glyph} ${item.name}</b><p>${daoArtDescription(item)}</p></div>`;
-      }).join('') : trHtml}</div>
+      ${foe.stacked
+        ? `<p>本轮道法 · ${SUITS[foe.stacked.intent.suit].name} · ${foe.stacked.intent.name}</p>`
+        : `<div class="loot-sec-title">魔修携带的天材地宝</div><div class="loot-grid">${trHtml}</div>`}
       <div class="loot-sec-title">${foe.stacked ? '道韵阵盘 · 由低层到高层' : '魔修阵盘'}</div>
       <div class="spy-rings">${ringRows}</div>
     </div>
@@ -372,46 +364,28 @@ export function openSpyModal(): void {
 }
 
 /** 战后一体化弹窗：上半区「免费杀人夺宝」（选 1 件魔修天材地宝 + 4~5 枚魔修道韵），下半区「修为坊市压血加购」（可选） */
-let refreshWashPanel: (() => void) | undefined;
-
-export function refreshStackedWash(): void {
-  if (!$('wash-board').hidden) refreshWashPanel?.();
-}
-
-export function openRewardModal(onRestart: () => void): void {
+export function openRewardModal(): void {
   const modalEl = $('modal');
   if (getBattleState().stacked) {
-    const update = () => {
-      const power = stackedInitialPower(getBattleState().stageIndex);
-      updateHud(power.base, power.mult, 0);
-    };
-    const advance = () => {
+    const rule = currentRule();
+    const nextRing = stackedStageRule(rule.stageIndex + 1).condenseNotice;
+    modalEl.innerHTML = `<div class="modal-card">
+      <h2>第 ${rule.stageNumber} 关已破</h2>
+      <p>${nextRing}，修为回满并抽取下一轮道法。</p>
+      <button type="button" class="primary-btn" id="btn-next-ring">踏入第 ${rule.stageNumber + 1} 关</button>
+    </div>`;
+    modalEl.querySelector('#btn-next-ring')!.addEventListener('click', () => {
       const next = advanceStackedAfterReward();
       if (!next) return;
-      refreshWashPanel = undefined;
-      sfx.win();
-      if (getBattleState().runStatus === 'ASCENDED') {
-        openEndModal(true, onRestart);
-        return;
-      }
       modalEl.hidden = true;
       $<HTMLSelectElement>('jump-stage').value = String(next.stageIndex);
-      const power = stackedInitialPower(next.stageIndex);
+      const power = stackedInitialPower;
       updateHud(power.base, power.mult, 0);
       resetLiveAttackHud();
       renderHand();
-      toast(next.condenseNotice ?? `进入第 ${next.stageNumber} 关 · ${next.stageTitle}`);
-      setHint(next.condenseNotice ?? '查阅现有道韵环，选择道法后继续斗法。');
-    };
-    modalEl.hidden = true;
-    resetComboCounter();
-    setHint('云台洗髓 · 选一枚新道韵，点任意阵眼查看变化。');
-    refreshWashPanel = () => renderStackedWash($('wash-board'), () => {
-      if (getBattleState().stacked?.reward?.final) advance();
-      else openStackedShop(modalEl, advance, update);
+      setHint(`${next.condenseNotice} · 选择本轮道法。`);
     });
-    renderHand();
-    refreshWashPanel();
+    modalEl.hidden = false;
     return;
   }
 
@@ -585,7 +559,7 @@ export function openEndModal(ascended: boolean, onRestart: () => void): void {
       <p style="font-size:15px;line-height:1.85;color:#d6efec;">
         ${ascended ? '历经炼气、筑基、金丹、元婴、化神五重进阶，终破第 12 关天劫古魔，白日飞升！' : `止步于第 ${rule.stageNumber} 关（${rule.stageTitle}），兵解重修以图来世。`}<br/>
         本世总修为：<b style="color:#8ffce6">${formatQi(st.totalCultivation)}</b> ·
-        最高单次周天产气：<b style="color:#ffe494">${formatQi(st.maxSingleQi)}</b>
+        ${st.stacked ? '最高单次道法威力' : '最高单次周天产气'}：<b style="color:#ffe494">${formatQi(st.maxSingleQi)}</b>
         ${st.isStagePreview ? '<br/>跳关预览 · 功德结算已停用' : ''}
       </p>
       <button type="button" class="primary-btn" id="btn-again">再修一世</button>
@@ -860,7 +834,9 @@ export function updateLiveAttackHud(
   }
 
   formEl.textContent = `气 ${formatQi(base)} × ${mult.toFixed(2)}`;
-  subEl.textContent = attackCount > 0 ? `已蓄 ${attackCount} 招待齐发` : '运转蓄势中…';
+  subEl.textContent = attackCount > 0
+    ? (getBattleState().stacked ? `已分出 ${attackCount} 支` : `已蓄 ${attackCount} 招待齐发`)
+    : '运转蓄势中…';
 
   const tier = highlights?.powerTier ?? (livePower >= 800 ? 'mega' : livePower >= 220 ? 'strong' : 'normal');
   box.className = `live-atk-hud tier-${tier}`;
@@ -878,7 +854,7 @@ export function updateLiveAttackHud(
 
 export function resetLiveAttackHud(): void {
   const st = getBattleState();
-  const opening = st.stacked ? stackedInitialPower(st.stageIndex) : { base: BOARD.initialBaseQi, mult: BOARD.initialMultiplier };
+  const opening = st.stacked ? stackedInitialPower : { base: BOARD.initialBaseQi, mult: BOARD.initialMultiplier };
   const box = $('live-atk-hud');
   box.className = 'live-atk-hud';
   $('live-atk-val').textContent = '0';

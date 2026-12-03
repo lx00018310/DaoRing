@@ -18,7 +18,6 @@ import {
   openRewardModal,
   openSpyModal,
   openStackedLedger,
-  refreshStackedWash,
   
   resetDisplayedCultivation,
   
@@ -68,13 +67,12 @@ function startNewRun(): void {
   resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
-  $('wash-board').hidden = true;
   jumpSelect.value = '0';
-  updateHud(BOARD.initialBaseQi, BOARD.initialMultiplier, 0);
+  updateHud(stackedInitialPower.base, stackedInitialPower.mult, 0);
   renderHand();
   // 法阵升起开场动效：仅在本局棋盘首次出现时播放一次，不随每回合「周天」重放
   triggerFormationRise();
-  setHint('炼气开脉 · 点击阵眼查看道韵，从下方抽取起手道法。');
+  setHint('灵根已定 · 从手牌选择一张道法，与魔修同时出手。');
 }
 
 function onRunClick(): void {
@@ -89,7 +87,7 @@ function onRunClick(): void {
   resetLiveAttackHud();
   hideMangaClimax();
   updateHud(pb.baseQi, pb.mult, 0);
-  setHint('诸环归一 · 主光晕逐环顺跑，招式在最后一环收束后齐射。');
+  setHint('周天蓄势 · 双方道法即将交锋。');
   sfx.chime(2);
 }
 
@@ -98,7 +96,6 @@ bindCanvasInput(canvas, {
   onRenderHand: renderHand,
   onHint: setHint,
   onToast: toast,
-  onWashTarget: refreshStackedWash,
 });
 
 $('btn-run').addEventListener('click', onRunClick);
@@ -115,7 +112,7 @@ $('btn-flee').addEventListener('click', () => {
     return;
   }
   sfx.chime(1);
-  const power = stackedInitialPower(getBattleState().stageIndex);
+  const power = stackedInitialPower;
   updateHud(power.base, power.mult, 0);
   toast(`已耗 ${res.cost} 修为遁走，前方遭遇新魔修「${res.opponent.name}」！`, 3000);
 });
@@ -148,14 +145,13 @@ jumpSelect.addEventListener('change', () => {
   resetLiveAttackHud();
   hideMangaClimax();
   $('modal').hidden = true;
-  $('wash-board').hidden = true;
-  const power = stackedInitialPower(rule.stageIndex);
+  const power = stackedInitialPower;
   updateHud(power.base, power.mult, 0);
   renderHand();
   // 跳关（仅 QA/调试下拉框）同样会重建全新棋盘，补放一次升起冨效
   triggerFormationRise();
   setHint(`${rule.stageTitle} · 跳关预览，此局不计功德。`);
-  if (rule.coreName) toast(`已切至第 ${rule.stageNumber} 关 · ${rule.coreName} · ${rule.activeRingCount}环`);
+  toast(`已切至第 ${rule.stageNumber} 关 · ${rule.activeRingCount} 环`);
 });
 $('btn-mute').addEventListener('click', (e) => {
   (e.currentTarget as HTMLButtonElement).textContent = sound.toggleMute() ? '🔇 静音' : '🔊 音效';
@@ -177,10 +173,11 @@ function loop(now: number): void {
       if (beat.effectName && beat.sourceRing !== undefined) {
         setHint(`第${beat.sourceRing + 1}环 · ${beat.at.slot + 1}眼 · ${beat.effectName} ${beat.text}`);
         const st = getBattleState();
-        $('window-tip').textContent = `第 ${(st.playback?.activeAnimRing ?? 0) + 1} / ${st.board.length} 环 · 走满后齐射`;
+        $('window-tip').textContent = `第 ${(st.playback?.activeAnimRing ?? 0) + 1} / ${st.board.length} 环 · 运转蓄势`;
       }
     },
     onAttackBuffered: (_att, all) => {
+      if (getBattleState().stacked) return;
       lastReleaseStreak = all.length;
       const sumQi = all.reduce((acc, a) => acc + a.qi, 0);
       updateComboCounter(all.length, sumQi);
@@ -208,11 +205,17 @@ function loop(now: number): void {
       hideMangaClimax();
       fireFoeSalvo(foeSim, strike);
     },
+    onDuelResolved: (attack, foeSim, playerStrike, foeStrike) => {
+      const highlights = getBattleState().playback!.highlights;
+      firePlayerSalvo([attack], highlights, playerStrike);
+      fireFoeSalvo(foeSim, foeStrike);
+      setHint(`${attack.name} 对 ${foeSim.skillName} · 魔修 −${playerStrike.foeLoss} · 我方 −${foeStrike.playerLoss}`);
+    },
     onHudUpdate: updateHud,
     onCultivationChanged: animateTotalCultivation,
     onPlaybackComplete: (finalQi, outcome) => {
       finishComboCounter(lastReleaseStreak); lastReleaseStreak = 0;
-      const power = stackedInitialPower(getBattleState().stageIndex);
+      const power = stackedInitialPower;
       updateHud(power.base, power.mult, finalQi);
       renderHand();
       if (outcome === 'ASCENDED') {
@@ -220,13 +223,12 @@ function loop(now: number): void {
         openEndModal(true, startNewRun);
       } else if (outcome === 'REWARD') {
         sfx.win();
-        openRewardModal(startNewRun);
+        openRewardModal();
       } else if (outcome === 'FALLEN') {
         sfx.fail();
         openEndModal(false, startNewRun);
       } else {
-        toast('本轮交锋已毕，可更换道法后继续斗法。', 2800);
-        setHint('点击道法更换运用，点「窥探魔修」查看对手阵盘。');
+        toast('新手牌已抽取，选择下一轮道法。', 2800);
       }
     },
   });

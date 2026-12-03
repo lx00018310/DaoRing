@@ -16,7 +16,6 @@ import {
 } from './config';
 import type {
   DaoCategory,
-  DaoRhyme,
   EnergyPulse,
   GameState,
   RelicModifiers,
@@ -44,17 +43,6 @@ export interface SimulationOptions {
   networkBranchTargets?: ReadonlyMap<number, { ring: number; slot: number }>;
   /** 动态道运网络：源节点线性索引 -> 共鸣同纹邻接数 */
   networkResonanceCounts?: ReadonlyMap<number, number>;
-  mainReleaseBoost?: (pulse: EnergyPulse) => {
-    multiplier: number;
-    label: string;
-    baseQiAdd?: number;
-    multAdd?: number;
-  } | undefined;
-  branchReleaseBoost?: (pulse: EnergyPulse) => { multiplier: number; label: string } | undefined;
-  onMainRune?: (
-    pulse: EnergyPulse, node: DaoRhyme,
-    emit: (action: string, detail: string, fields?: Partial<SimulationLogEntry>) => void,
-  ) => void;
 }
 
 /** 汇总所装配灵宝的加成系数 */
@@ -215,22 +203,14 @@ export function simulateBoardTick(
           }
           // 同环纯色共鸣与天材地宝总威压倍率
           factor *= resonanceFactor * (tMods.flatPowerMult ?? 1);
-          const mainBoost = pulse.id === 'P0' ? options.mainReleaseBoost?.(pulse) : undefined;
-          const branchBoost = pulse.id !== 'P0' ? options.branchReleaseBoost?.(pulse) : undefined;
-          const boost = mainBoost ?? branchBoost;
-          const effBaseQi = pulse.baseQi + (mainBoost?.baseQiAdd ?? 0);
-          const effMult = pulse.multiplier + (mainBoost?.multAdd ?? 0);
-          factor *= boost?.multiplier ?? 1;
-
-          const qi = Math.floor(effBaseQi * effMult * factor);
+          const qi = Math.floor(pulse.baseQi * pulse.multiplier * factor);
           turnQiGenerated += qi;
           releasedCount += 1;
-          const effectName = boost ? `${node.name} · ${boost.label}` : node.name;
           log(
             pulse,
             'RELEASE',
-            `${effectName}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
-            { qiDelta: qi, ...(continuous && { sourceRing: pulse.ringIdx, configId: node.configId, effectName }) },
+            `${node.name}(LV${node.level})${ringResonance.isMono ? '【共鸣】' : ''} · ${pulse.baseQi} × ${pulse.multiplier.toFixed(2)} × ${factor.toFixed(2)}`,
+            { qiDelta: qi, ...(continuous && { sourceRing: pulse.ringIdx, configId: node.configId, effectName: node.name }) },
           );
           if (fullCycle) break; // 全环模式下释放后继续走完本环并升维
           continue; // 经典模式能量束终结
@@ -472,15 +452,6 @@ export function simulateBoardTick(
       }
 
       pulse.lastCategory = node.category;
-      if (options.onMainRune && pulse.id === 'P0') {
-        options.onMainRune(pulse, node, (action, detail, fields) => {
-          if (action === 'RELEASE') {
-            turnQiGenerated += fields?.qiDelta ?? 0;
-            releasedCount++;
-          }
-          log(pulse, action, detail, fields);
-        });
-      }
     }
 
     // ---------- 步骤 B：步数寿命衰减 ----------

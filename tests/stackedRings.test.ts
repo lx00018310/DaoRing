@@ -1,68 +1,164 @@
 import { describe, expect, it } from 'vitest';
+import { DAO_SUITS, daoArtPower } from '../src/battle/daoDeck';
+import {
+  advanceStackedAfterReward, applyFoeCounterDamage, getBattleState, jumpToStageState, placeSelectedOnSlot, recallSlotToHand,
+  selectStackedArt, startNewRunState, startZhouTianPlayback, tickPlayback, type PlaybackOutcome,
+  type PlaybackTickCallbacks,
+} from '../src/battle/state';
+import { resolveDaoDuel } from '../src/battle/opponent';
+import { createRunRings, judgePhysique } from '../src/battle/stackedRings';
 import { createDao } from '../src/config';
-import { compareDaoArtPaths, createRunRings, drawDaoArts, forecastDaoArts, simulateStackedRings } from '../src/battle/stackedRings';
-import { buildTimeline } from '../src/battle/timeline';
-import type { DaoRhyme, DaoSuit, RingTrack } from '../src/types';
 
-function rune(configId: string, suit: DaoSuit): DaoRhyme {
-  return { ...createDao(configId, 1, `${configId}-${suit}`), suit };
+function seeded(seed: number) {
+  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 }
 
-function ring(ringIdx: number, eyes: Record<number, DaoRhyme>): RingTrack {
-  return { ringIdx, unlocked: true, maxSlots: 9, slots: Array.from({ length: 9 }, (_, slot) => eyes[slot] ?? null) };
+const rng = () => 0.32;
+
+function settleRound(onDuelResolved?: PlaybackTickCallbacks['onDuelResolved']): PlaybackOutcome {
+  let outcome: PlaybackOutcome | undefined;
+  for (let frame = 0; frame < 360 && !outcome; frame++) {
+    tickPlayback(0.25, {
+      onEmptyConduit() {},
+      onBeat() {},
+      onHudUpdate() {},
+      onDuelResolved,
+      onPlaybackComplete(_power, result) { outcome = result; },
+    }, rng);
+  }
+  expect(outcome).toBeDefined();
+  return outcome!;
 }
 
-const mountainSword = ['mountain-dao_sword'];
-
-describe('山川星月精纯', () => {
-  it('洗髓能接通跨环脉络，空眼与异色都会截断', () => {
-    const end = ring(1, { 0: rune('dao_sword', 'mountain') });
-    const first = ring(0, { 6: rune('dao_crit', 'river'), 7: rune('dao_gather', 'mountain'), 8: rune('dao_crit', 'moon') });
-    const before = forecastDaoArts([first, end], mountainSword);
-    const washed = ring(0, { 6: first.slots[6]!, 7: first.slots[7]!, 8: rune('dao_crit', 'mountain') });
-    const after = forecastDaoArts([washed, end], mountainSword);
-
-    expect(before).toEqual([]);
-    expect(after[0].route.map(eye => [eye.ring, eye.slot])).toEqual([[0, 7], [0, 8], [1, 0]]);
-    expect(after[0].bonus).toBe(90);
-    expect(compareDaoArtPaths(before, after, { ring: 0, slot: 8 })).toEqual([{ index: 9, before: undefined, after: after[0] }]);
-    expect(forecastDaoArts([ring(0, { 7: first.slots[7]! }), end], mountainSword)).toEqual([]);
+describe('108 眼固定阵盘斗法', () => {
+  it('每局从 270 枚中抽取 108 枚，只有聚灵保留底值', () => {
+    const rings = createRunRings(seeded(19));
+    const runes = rings.flatMap(ring => ring.slots);
+    expect(rings.map(ring => ring.slots.length)).toEqual(Array(12).fill(9));
+    expect(new Set(runes.map(dao => dao?.uid)).size).toBe(108);
+    expect(new Set(runes.map(dao => dao?.suit))).toEqual(new Set(DAO_SUITS));
+    expect(runes.every(rune => ['dao_gather', 'dao_crit', 'dao_chain', 'dao_resonance', 'dao_reverse'].includes(rune!.configId))).toBe(true);
+    for (const kind of ['split', 'resonance', 'rewind'] as const) {
+      expect(runes.filter(rune => rune?.ringEffect?.kind === kind).length).toBeLessThanOrEqual(10);
+    }
+    const focuses = runes.flatMap(rune =>
+      rune?.ringEffect?.kind === 'focus' ? [rune.ringEffect.percent] : [],
+    );
+    for (const percent of focuses) {
+      expect(percent).toBeGreaterThanOrEqual(1);
+      expect(percent).toBeLessThanOrEqual(20);
+      expect(focuses.filter(value => value === percent).length).toBeLessThanOrEqual(2);
+    }
+    for (const rune of runes) {
+      const effect = rune?.ringEffect;
+      if (effect?.kind === 'gather') {
+        expect(effect.amount).toBeGreaterThanOrEqual(1);
+        expect(effect.amount).toBeLessThanOrEqual(99);
+      } else {
+        expect(effect).not.toHaveProperty('amount');
+      }
+    }
+    expect(createRunRings(seeded(19))).toEqual(rings);
+    expect(createRunRings(seeded(31))).not.toEqual(rings);
   });
 
-  it('只强化匹配的主光晕原生一击，余光与出招次数不变', () => {
-    const board = [
-      ring(0, {
-        0: rune('dao_gather', 'river'),
-        1: rune('dao_chain', 'mountain'),
-        2: rune('dao_gather', 'mountain'),
-        3: rune('dao_sword', 'mountain'),
-        4: rune('dao_burst', 'mountain'),
-      }),
-    ];
-    const plain = simulateStackedRings(board, [], 0, () => 0.999);
-    const boosted = simulateStackedRings(board, mountainSword, 0, () => 0.999);
-    const releases = (sim: typeof plain) => sim.logs.filter(entry => entry.action === 'RELEASE');
-    const original = releases(plain);
-    const enhanced = releases(boosted);
-
-    expect(boosted.releasedCount).toBe(plain.releasedCount);
-    expect(enhanced.some(entry => entry.pulseId !== 'P0')).toBe(true);
-    const changed = enhanced.filter((entry, index) => entry.qiDelta !== original[index].qiDelta);
-    expect(changed).toHaveLength(1);
-    expect(changed[0]).toMatchObject({ pulseId: 'P0', slotIdx: 3, configId: 'dao_sword' });
-    expect(changed[0].effectName).toContain('精纯 +90%');
-    const reference = original.find(entry => entry.pulseId === 'P0' && entry.slotIdx === 3)?.qiDelta ?? 0;
-    expect(Math.abs(changed[0].qiDelta! - Math.floor(reference * 1.9))).toBeLessThanOrEqual(2);
-    expect(buildTimeline(boosted.logs, 0, 1, 2).totalQi).toBe(boosted.turnQiGenerated);
+  it('六属性攻击值齐平时为普通4灵根，突出时按方差定级', () => {
+    const slots = DAO_SUITS.map(suit => ({
+      ...createDao('dao_gather', 1, 'test-gather'), suit, ringEffect: { kind: 'gather' as const, amount: 50 },
+    }));
+    const balanced = [{ ringIdx: 0, unlocked: true, maxSlots: 9, slots: [...slots, null, null, null] }];
+    const result = judgePhysique(balanced);
+    expect(result.variance).toBe(0);
+    expect(result.label).toBe('普通4灵根');
+    slots[0] = { ...slots[0], ringEffect: { kind: 'gather', amount: 300 } };
+    const strong = judgePhysique([{ ...balanced[0], slots }]);
+    expect(strong.label).toBe('天灵根');
+    expect(strong.strong[0].suit).toBe('mountain');
   });
 
-  it('开局保留 108 枚固定库存并至少抽到一门即用道法', () => {
-    const board = createRunRings(() => 0.31);
-    const inventory = board.flatMap(track => track.slots);
-    expect(board.map(track => track.slots.length)).toEqual(Array(12).fill(9));
-    expect(new Set(inventory.map(dao => dao?.uid)).size).toBe(108);
-    const opening = drawDaoArts(board.slice(0, 1), [], () => 0.52, true);
-    expect(opening).toHaveLength(3);
-    expect(forecastDaoArts(board.slice(0, 1), [opening[0]])).not.toHaveLength(0);
+  it('必须从本轮手牌选一张，双方在同一次结算中各扣一次修为', () => {
+    startNewRunState(seeded(19), 'stacked');
+    const opening = getBattleState();
+    const { deckState } = opening.stacked!;
+    const foe = opening.opponent.stacked!;
+    expect(foe.deck.hand).toContain(foe.intent);
+    expect(deckState.hand).toHaveLength(4);
+    expect(startZhouTianPlayback(rng)).toBeNull();
+    expect(selectStackedArt(deckState.drawPile[0])).toBe(false);
+    expect(selectStackedArt(deckState.hand[0])).toBe(true);
+    const selected = [...deckState.hand].sort((a, b) =>
+      daoArtPower(b, foe.intent.suit, opening.stacked!.trace) - daoArtPower(a, foe.intent.suit, opening.stacked!.trace),
+    )[0];
+    expect(selectStackedArt(selected)).toBe(true);
+    const pb = startZhouTianPlayback(rng)!;
+    expect(pb.duel?.art).toBe(selected);
+    expect(selectStackedArt(deckState.hand[2])).toBe(false);
+    expect(startZhouTianPlayback(rng)).toBeNull();
+
+    let resolved = 0;
+    expect(settleRound((attack, foeSim, playerStrike, foeStrike) => {
+      resolved++;
+      expect(attack.name).toBe(selected.name);
+      expect(foeSim.skillName).toBe(foe.intent.name);
+      expect(foeStrike.playerLoss).toBeGreaterThan(0);
+      expect(playerStrike.foeLoss).toBeGreaterThan(0);
+      expect(getBattleState().qi).toBe(opening.qi - foeStrike.playerLoss);
+      expect(getBattleState().opponent.cultivation).toBe(opening.opponent.maxCultivation - playerStrike.foeLoss);
+    })).toBe('CONTINUE');
+    expect(resolved).toBe(1);
+    expect(deckState.hand).toHaveLength(4);
+    expect(getBattleState().stacked?.selectedArt).toBeNull();
+  });
+
+  it('过关直接开放预生成的新环，道韵和体质跨回合保留', () => {
+    startNewRunState(seeded(31), 'stacked');
+    const opening = getBattleState().stacked!;
+    const fixed = opening.rings.map(ring => ring.slots.map(rune => rune?.uid));
+    expect(placeSelectedOnSlot({ ring: 0, slot: 0 }).ok).toBe(false);
+    expect(recallSlotToHand({ ring: 0, slot: 0 })).toBeNull();
+    let outcome: PlaybackOutcome = 'CONTINUE';
+    for (let round = 0; round < 8 && outcome === 'CONTINUE'; round++) {
+      const state = getBattleState();
+      const { deckState, trace } = state.stacked!;
+      const foeSuit = state.opponent.stacked!.intent.suit;
+      const bonus = (art: typeof deckState.hand[number]) => daoArtPower(art, foeSuit, trace);
+      const best = [...deckState.hand].sort((a, b) => bonus(b) - bonus(a))[0];
+      selectStackedArt(best);
+      startZhouTianPlayback(rng);
+      outcome = settleRound();
+    }
+    expect(outcome).toBe('REWARD');
+    expect(advanceStackedAfterReward(rng)?.stageNumber).toBe(2);
+    const next = getBattleState();
+    expect(next.board).toEqual(opening.rings.slice(0, 2));
+    expect(next.stacked?.rings.map(ring => ring.slots.map(rune => rune?.uid))).toEqual(fixed);
+    expect(next.stacked?.physique).toBe(opening.physique);
+    expect(next.qi).toBe(next.maxQi);
+  });
+
+  it('击倒魔修也要承受对方道法；双方同归于尽时陨落', () => {
+    const duel = resolveDaoDuel(100, 100, 10, 15);
+    expect(duel.playerStrike).toMatchObject({ foeDefeated: true, foeLoss: 15 });
+    expect(duel.foeStrike).toMatchObject({ playerFallen: true, playerLoss: 10 });
+    startNewRunState(seeded(19), 'stacked');
+    const finalBreath = getBattleState();
+    finalBreath.opponent.cultivation = 1;
+    applyFoeCounterDamage(finalBreath.qi - 1);
+    selectStackedArt(finalBreath.stacked!.deckState.hand[0]);
+    startZhouTianPlayback(rng);
+    expect(settleRound()).toBe('FALLEN');
+    expect(getBattleState().qi).toBe(0);
+    expect(getBattleState().opponent.cultivation).toBe(0);
+
+    startNewRunState(seeded(19), 'stacked');
+    jumpToStageState(11, seeded(84));
+    const state = getBattleState();
+    state.opponent.cultivation = 1;
+    selectStackedArt(state.stacked!.deckState.hand[0]);
+    const pb = startZhouTianPlayback(rng)!;
+    expect(pb.foeSim.power).toBeGreaterThan(0);
+    expect(settleRound()).toBe('ASCENDED');
+    expect(getBattleState().qi).toBeLessThan(state.qi);
+    expect(advanceStackedAfterReward(rng)).toBeNull();
   });
 });

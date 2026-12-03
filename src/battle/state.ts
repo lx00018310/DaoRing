@@ -17,11 +17,14 @@ import {
   type TreasureEvaluation,
 } from './treasures';
 import {
+  drawStackedOpponentIntent,
   generateOpponent,
   generateStackedOpponent,
+  resolveDaoDuel,
   resolveFoeStrike,
   resolvePlayerStrike,
   simulateOpponentTurn,
+  simulateStackedOpponentTurn,
   type FoeStrikeResult,
   type OpponentProfile,
   type OpponentTurnSim,
@@ -38,15 +41,10 @@ import {
   type StageRule,
 } from './twelveStages';
 import {
-  activeRunRings, createRunRings, daoArtShopPrice, drawDaoArts, drawWashOffers, daoArtLimit, simulateStackedRings,
-  stackedInitialPower, stackedStageRule, type WashOffer,
+  activeRunRings, createRunRings, judgePhysique, stackedInitialPower, stackedStageRule,
 } from './stackedRings';
-import {
-  addCardToDeck, createStarterDeck, cycleTurnHand, getCardByUid, getDaoArtDef, marketCardPrice,
-  marketRemovePrice, marketRerollPrice, marketUpgradePrice, mulliganDeckHand, removeCardFromDeck,
-  rollMarketOffers, startStageDeck, toggleDeckActiveCard, upgradeCardInDeck,
-  type DaoArtCard, type DaoDeckState, type MarketState,
-} from './daoDeck';
+import { artPath, createDaoDeck, daoArtPower, drawDaoHand, type DaoArt, type DaoDeckState } from './daoDeck';
+import { buildRingLogs, traceDaoNetwork, type DaoNetworkTrace } from './daoNetwork';
 
 export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 
@@ -109,6 +107,7 @@ export interface Playback {
   activeAnimRing: number;
   currentSpeed: number;
   foeSim: OpponentTurnSim;
+  duel: { art: DaoArt; at: SlotRef; playerPower: number } | null;
   foeShownPower: number;
   playerStrike: PlayerStrikeResult | null;
   foeStrike: FoeStrikeResult | null;
@@ -182,31 +181,17 @@ export interface BattleStateSnapshot {
   readonly stacked: StackedFormation | null;
 }
 
-export interface StackedReward {
-  washOffers: WashOffer[];
-  washed: WashOffer | null;
-  final: boolean;
-  draft: { mode: 'recast' | 'swap'; offerId: string | null; target: SlotRef | null; swapFrom: SlotRef | null };
-  shop: string[] | null;
-  purchased: string | null;
-  market: MarketState | null;
-}
-
 export interface StackedFormation {
-  rings: RingTrack[];
+  rings: readonly RingTrack[];
   layer: number;
-  /** 兼容视图：卡组内所有道法 ID 列表 */
-  owned: string[];
-  /** 兼容视图：当前运用中的道法 ID 列表 */
-  equipped: string[];
-  /** 完整道法卡组与抽牌/手牌/弃牌/运用状态 */
+  physique: ReturnType<typeof judgePhysique>;
+  trace: DaoNetworkTrace;
   deckState: DaoDeckState;
-  opening: string[];
-  openingRevealed: boolean;
-  inspectedItem: string | null;
-  reward: StackedReward | null;
+  selectedArt: DaoArt | null;
+  inspectedArt: DaoArt | null;
 }
 
+const STACKED_PLAYER_HEALTH_RATIO = 2.5;
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 export const CULTIVATION_MILESTONES = [1e4, 1e5, 1e6, 1e7, 1e8] as const;
 
@@ -341,292 +326,59 @@ function resetRunProgress(preview: boolean): void {
   stacked = null;
 }
 
-function stackedHandSize(): number {
-  const blessings = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
-  return Math.min(6, 4 + blessings.initialHand);
-}
-
-function syncDeckViews(formation: StackedFormation): void {
-  formation.owned = formation.deckState.deck.map(c => c.artId);
-  formation.equipped = formation.deckState.active
-    .map(uid => getCardByUid(formation.deckState, uid)?.artId)
-    .filter((id): id is string => !!id);
-}
-
-export function getActiveStackedCards(): DaoArtCard[] {
-  if (!stacked) return [];
-  return stacked.deckState.active
-    .map(uid => getCardByUid(stacked!.deckState, uid))
-    .filter((c): c is DaoArtCard => !!c);
-}
-
-function createStackedFormation(rng: () => number, isPreview: boolean): void {
+function createStackedFormation(rng: () => number): void {
   const rings = createRunRings(rng);
   const rule = stackedStageRule(stageIndex);
-  const blessings = getAppliedTalentBonuses(loadKarmaProfile().unlockedTalents);
   board = activeRunRings(rings, rule.unlockedRings);
-
-  const deckState = createStarterDeck(board, rng);
-  if (isPreview) {
-    // 跳关预览时按境界补充进阶道法
-    const extraCount = Math.min(4, rule.realmIndex + 1);
-    const extras = rollMarketOffers(board, deckState.deck.map(c => c.artId), rng, extraCount);
-    for (const artId of extras) addCardToDeck(deckState, artId, rule.realmIndex >= 2 ? 2 : 1);
-  }
-  const limit = daoArtLimit(rule.realmIndex);
-  startStageDeck(deckState, stackedHandSize(), limit, board, rule.realmIndex, rng);
-
-  const opening = drawDaoArts(board, deckState.deck.map(c => c.artId), rng, true, 3);
+  const deckState = createDaoDeck(rng);
+  drawDaoHand(deckState, 4, rng);
   stacked = {
     rings,
     layer: board.length - 1,
-    owned: [],
-    equipped: [],
+    physique: judgePhysique(rings),
+    trace: traceDaoNetwork(board),
     deckState,
-    opening: isPreview ? [] : opening,
-    openingRevealed: false,
-    inspectedItem: null,
-    reward: null,
+    selectedArt: null,
+    inspectedArt: null,
   };
-  syncDeckViews(stacked);
   hand = [];
   treasures = [];
-  const startingReserve = isPreview ? Math.max(125, Math.round(rule.foePowerTarget * 0.8)) : 125;
-  qi = maxQi = startingReserve + blessings.initialQi;
+  qi = maxQi = Math.round(rule.foePowerTarget * STACKED_PLAYER_HEALTH_RATIO);
   opponent = generateStackedOpponent(stageIndex, rng);
 }
 
 export function setStackedLayer(layer: number): boolean {
-  if (!stacked || playback || (runStatus !== 'PLAYING' && !isStackedWashing())
-    || !Number.isInteger(layer) || !board[layer] || layer === stacked.layer) return false;
+  if (!stacked || playback || runStatus !== 'PLAYING' || !Number.isInteger(layer) || !board[layer] || layer === stacked.layer) {
+    return false;
+  }
   stacked.layer = layer;
   inspectedSlot = hoveredSlot = null;
   return true;
 }
 
-export function inspectStackedItem(idOrUid: string | null): void {
+export function inspectStackedItem(art: DaoArt | null): void {
   if (!stacked || playback || runStatus !== 'PLAYING') return;
-  if (
-    idOrUid === null ||
-    stacked.opening.includes(idOrUid) ||
-    stacked.owned.includes(idOrUid) ||
-    stacked.deckState.deck.some(c => c.uid === idOrUid)
-  ) {
-    stacked.inspectedItem = idOrUid;
-  }
+  if (art === null || stacked.deckState.hand.includes(art)) stacked.inspectedArt = art;
 }
 
-export function toggleStackedItem(uidOrArtId: string): boolean {
-  if (!stacked || playback || runStatus !== 'PLAYING') return false;
-  const limit = daoArtLimit(currentRule().realmIndex);
-  // 支持传入卡组实例 uid 或道法 artId
-  const targetUid = stacked.deckState.hand.includes(uidOrArtId)
-    ? uidOrArtId
-    : stacked.deckState.hand.find(uid => getCardByUid(stacked!.deckState, uid)?.artId === uidOrArtId);
-  if (!targetUid) return false;
-  const ok = toggleDeckActiveCard(stacked.deckState, targetUid, limit);
-  if (ok) syncDeckViews(stacked);
-  return ok;
-}
-
-export function mulliganStackedHand(rng: () => number = Math.random): boolean {
-  if (!stacked || playback || runStatus !== 'PLAYING' || stacked.opening.length > 0) return false;
-  const rule = currentRule();
-  const ok = mulliganDeckHand(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
-  if (ok) {
-    stacked.inspectedItem = null;
-    syncDeckViews(stacked);
-  }
-  return ok;
-}
-
-export function claimStackedItem(artId: string): boolean {
-  if (!stacked?.openingRevealed || playback || runStatus !== 'PLAYING' || !stacked.opening.includes(artId)) return false;
-  stacked.opening = [];
-  const card = addCardToDeck(stacked.deckState, artId, 1);
-  // 开局参悟所得立即入手，若运用位有空则直接启用
-  stacked.deckState.hand.push(card.uid);
-  const limit = daoArtLimit(currentRule().realmIndex);
-  if (stacked.deckState.active.length < limit) {
-    stacked.deckState.active.push(card.uid);
-  }
-  stacked.inspectedItem = card.uid;
-  syncDeckViews(stacked);
-  return true;
-}
-
-export function revealOpeningDaoArts(): boolean {
-  if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.opening.length || stacked.openingRevealed) return false;
-  stacked.openingRevealed = true;
-  return true;
-}
-
-export function stackedNextBoard(): readonly RingTrack[] {
-  return stacked ? activeRunRings(stacked.rings, stackedStageRule(stageIndex + 1).unlockedRings) : board;
-}
-
-export function isStackedWashing(): boolean {
-  return runStatus === 'REWARD' && !!stacked?.reward && !stacked.reward.washed;
-}
-
-function isValidSlotRef(ref: SlotRef | null | undefined): boolean {
-  if (!ref) return true;
-  return !!board[ref.ring] && Number.isInteger(ref.slot) && ref.slot >= 0 && ref.slot < SLOTS_PER_RING;
-}
-
-export function setStackedWashDraft(partial: Partial<StackedReward['draft']>): boolean {
-  if (!isStackedWashing() || !stacked?.reward) return false;
-  if (partial.offerId && !stacked.reward.washOffers.some(offer => offer.id === partial.offerId)) return false;
-  if (!isValidSlotRef(partial.target) || !isValidSlotRef(partial.swapFrom)) return false;
-  if (partial.mode && partial.mode !== stacked.reward.draft.mode) {
-    stacked.reward.draft.target = null;
-    stacked.reward.draft.swapFrom = null;
-  }
-  Object.assign(stacked.reward.draft, partial);
-  return true;
-}
-
-export function stackedWashPreview(): {
-  mode: 'recast' | 'swap';
-  target: SlotRef;
-  swapFrom?: SlotRef;
-  offer?: WashOffer;
-  board: RingTrack[];
-} | null {
-  if (!isStackedWashing() || !stacked?.reward) return null;
-  const { mode, offerId, target, swapFrom } = stacked.reward.draft;
-  if (mode === 'swap') {
-    if (!swapFrom || !target) return null;
-    if (swapFrom.ring === target.ring && swapFrom.slot === target.slot) return null;
-    const preview = board.map(r => ({ ...r, slots: [...r.slots] }));
-    const a = preview[swapFrom.ring].slots[swapFrom.slot];
-    const b = preview[target.ring].slots[target.slot];
-    preview[swapFrom.ring].slots[swapFrom.slot] = b;
-    preview[target.ring].slots[target.slot] = a;
-    return { mode: 'swap', target, swapFrom, board: preview };
-  }
-  const offer = stacked.reward.washOffers.find(option => option.id === offerId);
-  if (!target || !offer) return null;
-  const preview = [...board];
-  const ring = preview[target.ring];
-  const slots = [...ring.slots];
-  slots[target.slot] = offer.dao;
-  preview[target.ring] = { ...ring, slots };
-  return { mode: 'recast', target, offer, board: preview };
-}
-
-export function commitStackedWash(): boolean {
-  const preview = stackedWashPreview();
-  if (!preview || !stacked?.reward) return false;
-  if (preview.mode === 'swap' && preview.swapFrom) {
-    const a = board[preview.swapFrom.ring].slots[preview.swapFrom.slot];
-    const b = board[preview.target.ring].slots[preview.target.slot];
-    board[preview.swapFrom.ring].slots[preview.swapFrom.slot] = b;
-    board[preview.target.ring].slots[preview.target.slot] = a;
-    const representative = a ?? b ?? stacked.reward.washOffers[0].dao;
-    stacked.reward.washed = { id: 'wash-swap', dao: representative, roleLabel: '移位洗髓' };
-    return true;
-  }
-  if (!preview.offer) return false;
-  board[preview.target.ring].slots[preview.target.slot] = preview.offer.dao;
-  stacked.reward.washed = preview.offer;
-  return true;
-}
-
-export function drawStackedShop(rng: () => number = Math.random): boolean {
-  const reward = stacked?.reward;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || reward.market) return false;
-  const offers = rollMarketOffers(stackedNextBoard(), stacked.owned, rng, 3);
-  reward.shop = offers;
-  reward.market = {
-    offers,
-    boughtIds: [],
-    rerollsUsed: 0,
-    upgradedUid: null,
-    removedUid: null,
-  };
-  return true;
-}
-
-export function buyStackedDaoArt(artId: string): boolean {
-  const reward = stacked?.reward;
-  const market = reward?.market;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market) return false;
-  if (!market.offers.includes(artId) || market.boughtIds.includes(artId)) return false;
-  const art = getDaoArtDef(artId);
-  const price = marketCardPrice(stageIndex, art.rarity, daoArtShopPrice(stageIndex));
-  if (qi <= price) return false;
-  qi -= price;
-  market.boughtIds.push(artId);
-  reward.purchased = artId;
-  addCardToDeck(stacked.deckState, artId, 1);
-  syncDeckViews(stacked);
-  return true;
-}
-
-export function rerollStackedMarket(rng: () => number = Math.random): boolean {
-  const reward = stacked?.reward;
-  const market = reward?.market;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market) return false;
-  const price = marketRerollPrice(daoArtShopPrice(stageIndex), market.rerollsUsed);
-  if (qi <= price) return false;
-  qi -= price;
-  market.rerollsUsed += 1;
-  market.offers = rollMarketOffers(stackedNextBoard(), stacked.owned, rng, 3);
-  market.boughtIds = [];
-  reward.shop = market.offers;
-  return true;
-}
-
-export function upgradeStackedDeckCard(uid: string): boolean {
-  const reward = stacked?.reward;
-  const market = reward?.market;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market || market.upgradedUid) return false;
-  const card = getCardByUid(stacked.deckState, uid);
-  if (!card || card.level >= 2) return false;
-  const price = marketUpgradePrice(daoArtShopPrice(stageIndex));
-  if (qi <= price) return false;
-  qi -= price;
-  upgradeCardInDeck(stacked.deckState, uid);
-  market.upgradedUid = uid;
-  syncDeckViews(stacked);
-  return true;
-}
-
-export function removeStackedDeckCard(uid: string): boolean {
-  const reward = stacked?.reward;
-  const market = reward?.market;
-  if (!stacked || runStatus !== 'REWARD' || !reward?.washed || reward.final || !market || market.removedUid) return false;
-  if (stacked.deckState.deck.length <= 3) return false;
-  const price = marketRemovePrice(daoArtShopPrice(stageIndex));
-  if (qi <= price) return false;
-  const removed = removeCardFromDeck(stacked.deckState, uid);
-  if (!removed) return false;
-  qi -= price;
-  market.removedUid = uid;
-  syncDeckViews(stacked);
+export function selectStackedArt(art: DaoArt): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.deckState.hand.includes(art)) return false;
+  stacked.selectedArt = art;
+  stacked.inspectedArt = null;
   return true;
 }
 
 export function advanceStackedAfterReward(rng: () => number = Math.random): StageRule | null {
-  if (!stacked?.reward?.washed || runStatus !== 'REWARD') return null;
-  if (stacked.reward.final) {
-    stacked.reward = null;
-    runStatus = 'ASCENDED';
-    return currentRule();
-  }
+  if (!stacked || runStatus !== 'REWARD') return null;
   stageIndex++;
   const rule = currentRule();
   board = activeRunRings(stacked.rings, rule.unlockedRings);
   stacked.layer = board.length - 1;
+  stacked.trace = traceDaoNetwork(board);
   opponent = generateStackedOpponent(stageIndex, rng);
-  // 关间收束真气，保留坊市消耗与下一关的生存压力。
-  qi += Math.round(rule.foePowerTarget * 0.12);
-  maxQi = Math.max(maxQi, qi);
-  stacked.reward = null;
-  // 新关卡洗牌并抽取起手手牌
-  startStageDeck(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
-  syncDeckViews(stacked);
+  qi = maxQi = Math.round(rule.foePowerTarget * STACKED_PLAYER_HEALTH_RATIO);
+  drawDaoHand(stacked.deckState, 4, rng);
+  stacked.selectedArt = stacked.inspectedArt = null;
   ledger = [];
   lastTurnSummary = null;
   hoveredSlot = inspectedSlot = null;
@@ -641,7 +393,7 @@ export function startNewRunState(rng: () => number = Math.random, format: 'class
   resetRunProgress(false);
   stageIndex = 0;
   if (format === 'stacked') {
-    createStackedFormation(rng, false);
+    createStackedFormation(rng);
     return;
   }
   maxQi = 100 + bonuses.initialQi;
@@ -665,7 +417,7 @@ export function jumpToStageState(targetIdx: number, rng: () => number = Math.ran
   resetRunProgress(true);
   stageIndex = Math.max(0, Math.min(TOTAL_STAGES - 1, targetIdx));
   if (useStacked) {
-    createStackedFormation(rng, true);
+    createStackedFormation(rng);
     return currentRule();
   }
   const rule = currentRule();
@@ -867,7 +619,7 @@ function recordLedgerEntry(beat: Beat): void {
 }
 
 export function startZhouTianPlayback(rng: () => number = Math.random): Playback | null {
-  if (playback || runStatus !== 'PLAYING' || stacked?.opening.length) return null;
+  if (playback || runStatus !== 'PLAYING' || (stacked && !stacked.selectedArt)) return null;
   const rule = currentRule();
   // 运转消耗少量修为（保底留 1 点修为进入对波，不因启动自身先暴毙）
   const turnSpend = Math.max(0, Math.min(rule.turnCost, qi - 1));
@@ -879,21 +631,24 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   lastTurnSummary = null;
 
   const playerEval = evaluateTreasures(treasures);
-  const layered = stacked && simulateStackedRings(board, getActiveStackedCards(), stageIndex, rng);
-  if (layered && stacked) {
-    stacked.deckState.extraDrawNextTurn = layered.extraDrawEarned;
-  }
-  const sim = layered || simulateBoardTick(board, rng, {
+  const art = stacked?.selectedArt;
+  const logs = stacked && art ? buildRingLogs(stacked.trace, art.suit) : simulateBoardTick(board, rng, {
     relics: [...relics],
     fullCycleMode: true,
     treasureMods: playerEval.modifiers,
-  });
-  const starting = stacked ? stackedInitialPower(stageIndex) : null;
+  }).logs;
+  const starting = stacked ? stackedInitialPower : null;
   const initBase = starting?.base ?? BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
   const initMult = starting?.mult ?? BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
-  const timeline = buildTimeline(sim.logs, initBase, initMult, stacked ? 2 : 1);
+  const timeline = buildTimeline(logs, initBase, initMult);
 
-  const foeSim = simulateOpponentTurn(opponent, rng);
+  const foeSim = art ? simulateStackedOpponentTurn(opponent, art.suit) : simulateOpponentTurn(opponent, rng);
+  let duel: Playback['duel'] = null;
+  if (art && stacked && opponent.stacked) {
+    const playerPower = daoArtPower(art, opponent.stacked.intent.suit, stacked.trace);
+    const at = artPath(stacked.trace, art.suit).at(-1) ?? { ring: stacked.layer, slot: 0 };
+    duel = { art, at, playerPower };
+  }
   playback = {
     timeline,
     clock: 0,
@@ -927,6 +682,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     activeAnimRing: 0,
     currentSpeed: 2.6,
     foeSim,
+    duel,
     foeShownPower: 0,
     playerStrike: null,
     foeStrike: null,
@@ -953,6 +709,9 @@ export interface PlaybackTickCallbacks {
   onPlayerSalvoFire?: (attacks: readonly BufferedAttack[], totalQi: number, highlights: Readonly<RunHighlights>, strike: PlayerStrikeResult) => void;
   onFoeClimaxStart?: (foeSim: OpponentTurnSim, foe: OpponentProfile) => void;
   onFoeSalvoFire?: (foeSim: OpponentTurnSim, strike: FoeStrikeResult) => void;
+  onDuelResolved?: (
+    attack: BufferedAttack, foeSim: OpponentTurnSim, playerStrike: PlayerStrikeResult, foeStrike: FoeStrikeResult,
+  ) => void;
   onHudUpdate: (base: number, mult: number, total: number) => void;
   onCultivationChanged?: (prev: number, next: number, crossedMilestone: number | null) => void;
   onPlaybackComplete: (totalQi: number, outcome: PlaybackOutcome) => void;
@@ -1005,6 +764,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       const slotCount = prevSlot && playback.clock - prevSlot.lastClock < 3.25 ? prevSlot.count + 1 : 1;
       playback.slotCombo.set(key, { count: slotCount, lastClock: playback.clock });
 
+      if (beat.kind === 'ring-settle') playback.bufferedQi += beat.qi ?? 0;
       if (beat.kind === 'release') {
         playback.releaseStreak += 1;
         const qiVal = beat.qi ?? 0;
@@ -1040,12 +800,12 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           playback.mult = stP.power.multiplier;
         }
       }
-      playback.liveAttackPower = playback.bufferedQi;
+      playback.liveAttackPower = Math.max(0, playback.bufferedQi);
       cb.onLiveAttackUpdate?.(
         playback.liveAttackPower,
         playback.baseQi,
         playback.mult,
-        playback.bufferedAttacks.length,
+        stacked ? playback.highlights.splitCount : playback.bufferedAttacks.length,
         playback.highlights,
       );
       playback.beatIdx += 1;
@@ -1064,7 +824,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       } else {
         hl.powerTier = 'normal';
       }
-      cb.onLiveAttackUpdate?.(tl.totalQi, playback.baseQi, playback.mult, playback.bufferedAttacks.length, hl);
+      cb.onLiveAttackUpdate?.(tl.totalQi, playback.baseQi, playback.mult, stacked ? hl.splitCount : playback.bufferedAttacks.length, hl);
 
       if (stacked) {
         playback.phase = 'ORBIT_SETTLE';
@@ -1076,7 +836,29 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
     }
   } else if (playback.phase === 'ORBIT_SETTLE') {
     playback.phaseTimer -= dt;
-    if (playback.phaseTimer <= 0) startPlayerClimax(playback, cb);
+    if (playback.phaseTimer <= 0) {
+      const duel = playback.duel!;
+      const { playerStrike, foeStrike } = resolveDaoDuel(duel.playerPower, playback.foeSim.power, qi, opponent.cultivation);
+      playback.playerStrike = playerStrike;
+      playback.foeStrike = foeStrike;
+      playback.foeShownPower = foeStrike.foePower;
+      playback.shownQi = duel.playerPower;
+      opponent.cultivation -= playerStrike.foeLoss;
+      qi -= foeStrike.playerLoss;
+      playback.phase = 'HOLD';
+      playback.done = true;
+      playback.holdTimer = 1.25;
+      cb.onDuelResolved?.({
+        id: 1,
+        name: duel.art.name,
+        configId: duel.art.kind === 'sword' ? 'dao_sword' : 'dao_burst',
+        at: duel.at,
+        qi: duel.playerPower,
+        kind: duel.art.kind,
+        streak: 1,
+      }, playback.foeSim, playerStrike, foeStrike);
+      cb.onHudUpdate(playback.baseQi, playback.mult, duel.playerPower);
+    }
   } else if (playback.phase === 'PLAYER_CLIMAX') {
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
@@ -1128,7 +910,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
   } else {
     playback.holdTimer -= dt;
     if (playback.holdTimer <= 0) {
-      const finalQi = playback.timeline.totalQi;
+      const finalQi = playback.duel?.playerPower ?? playback.timeline.totalQi;
       const finalBase = playback.baseQi;
       const finalMult = playback.mult;
       playback = null;
@@ -1143,36 +925,26 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
       const crossed = CULTIVATION_MILESTONES.find((m) => prevCult < m && totalCultivation >= m) ?? null;
       cb.onCultivationChanged?.(prevCult, totalCultivation, crossed);
 
-      if (opponent.cultivation <= 0) {
+      if (qi <= 0) {
+        runStatus = 'FALLEN';
+        cb.onPlaybackComplete(finalQi, 'FALLEN');
+      } else if (opponent.cultivation <= 0) {
         runStats.stagesCleared += 1;
         lastClearOverkill = finalQi >= opponent.maxCultivation * 2;
         rewardRerollsLeft = 1;
-        if (stageIndex >= TOTAL_STAGES - 1 && !stacked) {
+        if (stageIndex >= TOTAL_STAGES - 1) {
           runStatus = 'ASCENDED';
           cb.onPlaybackComplete(finalQi, 'ASCENDED');
         } else {
           runStatus = 'REWARD';
-          if (stacked) {
-            const final = stageIndex === TOTAL_STAGES - 1;
-            stacked.reward = {
-              washOffers: drawWashOffers(stageIndex, rng), washed: null, final,
-              draft: { mode: 'recast', offerId: null, target: null, swapFrom: null },
-              shop: null, purchased: null, market: null,
-            };
-          } else {
-            pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
-          }
+          if (!stacked) pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
           cb.onPlaybackComplete(finalQi, 'REWARD');
         }
-      } else if (qi <= 0) {
-        runStatus = 'FALLEN';
-        cb.onPlaybackComplete(finalQi, 'FALLEN');
       } else {
         if (stacked) {
-          const rule = currentRule();
-          cycleTurnHand(stacked.deckState, stackedHandSize(), daoArtLimit(rule.realmIndex), board, rule.realmIndex, rng);
-          stacked.inspectedItem = null;
-          syncDeckViews(stacked);
+          drawDaoHand(stacked.deckState, 4, rng);
+          drawStackedOpponentIntent(opponent, rng);
+          stacked.selectedArt = stacked.inspectedArt = null;
         }
         cb.onPlaybackComplete(finalQi, 'CONTINUE');
       }
@@ -1599,12 +1371,12 @@ function getFleeCost(): number {
 
 export function fleeAndRerollOpponent(rng: () => number = Math.random): { ok: boolean; cost: number; opponent: OpponentProfile } {
   const cost = getFleeCost();
-  if (playback || runStatus !== 'PLAYING' || qi <= cost) {
+  if (stacked || playback || runStatus !== 'PLAYING' || qi <= cost) {
     return { ok: false, cost, opponent };
   }
   qi = Math.max(1, qi - cost);
   const rule = currentRule();
-  opponent = stacked ? generateStackedOpponent(stageIndex, rng) : generateOpponent(stageIndex, rule.unlockedRings, rng);
+  opponent = generateOpponent(stageIndex, rule.unlockedRings, rng);
   return { ok: true, cost, opponent };
 }
 

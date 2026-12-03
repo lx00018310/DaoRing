@@ -6,12 +6,13 @@ import { CATEGORY_HEX, CATEGORY_RGB, ROMAN, formatQi, shortName } from './daoVis
 import { FOE_ART_FILES, type FoeArt } from './foes';
 import { sfx } from './sfx';
 import { resolveNonReleaseScale, resolveReleaseTier } from './combo';
-import { currentRule, getActiveStackedCards, getBattleState, getSlotPaths, isStackedBattle, isStackedWashing, slotKey, stackedWashPreview, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
+import { currentRule, getBattleState, getSlotPaths, isStackedBattle, slotKey, type BeatContext, type BufferedAttack, type Pt, type RunHighlights } from './state';
 import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult } from './opponent';
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
-import { compareDaoArtPaths, forecastDaoArts, pathIndex, SUITS, traceBoardNetwork, type DaoArtMatch } from './stackedRings';
-import { getCardByUid } from './daoDeck';
+import { artPath, SUITS } from './daoDeck';
+import { stackedRuneLabel } from './stackedRings';
+import type { SlotRef } from './timeline';
 import type { NetworkEdge } from './daoNetwork';
 
 import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
@@ -22,8 +23,6 @@ const STACK_RADIUS = 236;
 const PREP_CENTER_Y = 424;
 let stackOverlap = 0;
 let stackRingCount = 1;
-let previewTraceKey = '';
-let previewTraceStarted = 0;
 
 type CalloutStyle = 'num' | 'split' | 'jump' | 'reverse' | 'crit' | 'sword' | 'burst';
 
@@ -352,6 +351,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     reverse: '208,156,255',
     lucky: '255,222,120',
     release: '255,140,88',
+    'ring-settle': '255,232,154',
     expire: '140,164,168',
   };
 
@@ -359,7 +359,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
 
   if (beat.kind === 'split') {
     sfx.chime(3);
-    pushCallout({ x: p.x, y: p.y - 44, vy: 56, text: '分光!', color: '#78f2ff', size: 30, style: 'split', life: 0.95, max: 0.95 });
+    pushCallout({ x: p.x, y: p.y - 44, vy: 56, text: beat.effectName ?? '分光!', color: '#78f2ff', size: 30, style: 'split', life: 0.95, max: 0.95 });
   } else if (beat.kind === 'jump') {
     sfx.chime(5);
     beams.push({ x: p.x, y: p.y, life: 0.42, max: 0.42, rgb: '255,224,108' });
@@ -374,6 +374,8 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     shake = Math.max(shake, 5);
     const num = extractNumericOnly(beat.text) ?? '×2';
     pushCallout({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
+  } else if (beat.kind === 'ring-settle') {
+    pushCallout({ x: p.x, y: p.y - 35, vy: 46, text: beat.text, color: '#ffe89a', size: 23, style: 'num', life: 0.85, max: 0.85 });
   } else if (beat.kind === 'release') {
     // 主动攻击技能触发时先「蓄势暂存」在阵中，待周天运转收官时一次性多发齐射
     const isSword = beat.configId === 'dao_sword' || (beat.releaseName ?? '').includes('剑');
@@ -647,7 +649,7 @@ export function fireFoeSalvo(foeSim: OpponentTurnSim, strike: FoeStrikeResult): 
   ripples.push({ x: 430, y: 680, r: 16, maxR: 175, life: 0.48, max: 0.48, rgb: '255,78,88' });
   sfx.thunder();
   shake = Math.min(24, 12 + foeSim.attackCount * 3);
-  pushCallout({ x: 440, y: 605, vy: 50, text: `魔修反攻 -${formatQi(strike.playerLoss)} 修为`, color: '#ff6e5e', size: 36, style: 'burst', life: 1.25, max: 1.25 });
+  pushCallout({ x: 440, y: 605, vy: 50, text: `魔修出招 -${formatQi(strike.playerLoss)} 修为`, color: '#ff6e5e', size: 36, style: 'burst', life: 1.25, max: 1.25 });
 }
 
 export function updateVisuals(dt: number): void {
@@ -787,7 +789,7 @@ function drawCondensedCore(c: CanvasRenderingContext2D): void {
   c.textBaseline = 'alphabetic';
   c.font = '700 11px "Noto Serif SC", serif';
   c.fillStyle = '#ffe8a8';
-  c.fillText(getBattleState().stacked ? '当前内核' : `已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
+  c.fillText(`已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
   c.restore();
 }
 
@@ -909,45 +911,18 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
   c.restore();
 }
 
-function drawStackedTrace(c: CanvasRenderingContext2D, start: number, end: number, color: string, width: number): void {
-  if (start >= end) return;
-  c.save();
-  c.strokeStyle = color;
-  c.lineWidth = width;
-  c.lineCap = 'round';
-  c.lineJoin = 'round';
-  c.beginPath();
-  for (let index = start; index < end; index++) {
-    const ring = Math.floor(index / SLOTS_PER_RING);
-    const slot = index % SLOTS_PER_RING;
-    const radius = stackedRadius(ring);
-    c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, slotAngle(slot), slotAngle(slot + 1));
-    if (slot === SLOTS_PER_RING - 1) {
-      const next = slotPos(ring + 1, 0);
-      c.lineTo(next.x, next.y);
-    }
-  }
-  c.stroke();
-  c.restore();
-}
-
 function drawNetworkEdges(c: CanvasRenderingContext2D, edges: readonly NetworkEdge[], alphaScale = 1): void {
   c.save();
   c.lineCap = 'round';
   for (const edge of edges) {
-    if (edge.kind === 'step') continue;
     const a = slotPos(edge.from.ring, edge.from.slot);
     const b = slotPos(edge.to.ring, edge.to.slot);
     const mx = (a.x + b.x) * 0.5;
-    const my = (a.y + b.y) * 0.5 - (edge.kind === 'leap' ? 26 : edge.kind === 'echo' ? -18 : 14);
+    const my = (a.y + b.y) * 0.5 - (edge.kind === 'echo' ? -18 : 14);
     c.beginPath();
     c.moveTo(a.x, a.y);
     c.quadraticCurveTo(mx, my, b.x, b.y);
-    if (edge.kind === 'leap') {
-      c.setLineDash([]);
-      c.strokeStyle = `rgba(125, 230, 255, ${(0.72 * alphaScale).toFixed(2)})`;
-      c.lineWidth = 2.4;
-    } else if (edge.kind === 'branch') {
+    if (edge.kind === 'branch') {
       c.setLineDash([5, 4]);
       c.strokeStyle = `rgba(155, 255, 184, ${(0.75 * alphaScale).toFixed(2)})`;
       c.lineWidth = 2.0;
@@ -965,87 +940,23 @@ function drawNetworkEdges(c: CanvasRenderingContext2D, edges: readonly NetworkEd
   c.restore();
 }
 
-function drawDaoArtPath(
-  c: CanvasRenderingContext2D, match: DaoArtMatch, variant: 'gold' | 'before' | 'after', through = Infinity,
-): void {
-  if (!match.route.length) return;
-  const width = (variant === 'before' ? 3.8 : 2.2) + (1 - Math.exp(-match.bonus / 120)) * 3.6;
-  const light = variant === 'after' ? '#8affdf' : '#ffd488';
-  const pts = match.route.filter(ref => pathIndex(ref) <= through).map(ref => slotPos(ref.ring, ref.slot));
-  if (pts.length >= 2) {
-    c.save();
-    c.strokeStyle = light;
-    c.lineWidth = width;
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-    c.beginPath();
-    c.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) {
-      const prev = pts[i - 1];
-      const cur = pts[i];
-      const dist = Math.hypot(cur.x - prev.x, cur.y - prev.y);
-      if (dist > 65) {
-        c.quadraticCurveTo((prev.x + cur.x) * 0.5, (prev.y + cur.y) * 0.5 - 22, cur.x, cur.y);
-      } else {
-        c.lineTo(cur.x, cur.y);
-      }
-    }
-    c.stroke();
-    c.restore();
-  }
-  const endIdx = pathIndex(match.end);
-  if (through < endIdx) return;
-  const p = slotPos(match.end.ring, match.end.slot);
+function drawDaoArtPath(c: CanvasRenderingContext2D, route: readonly SlotRef[], color: string): void {
+  if (route.length < 2) return;
   c.save();
-  c.strokeStyle = light;
-  c.lineWidth = 1.9;
+  c.strokeStyle = color;
+  c.lineWidth = 3;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
   c.beginPath();
-  c.arc(p.x, p.y, variant === 'before' ? 11 : 8.5, 0, Math.PI * 2);
+  for (const [index, ref] of route.entries()) {
+    const point = slotPos(ref.ring, ref.slot);
+    if (index === 0) c.moveTo(point.x, point.y);
+    else c.lineTo(point.x, point.y);
+  }
   c.stroke();
   c.restore();
 }
 
-function drawInspectedDaoArt(c: CanvasRenderingContext2D, matches: DaoArtMatch[], key: string): void {
-  if (!matches.length) { previewTraceKey = ''; return; }
-  if (previewTraceKey !== key) {
-    previewTraceKey = key;
-    previewTraceStarted = time;
-  }
-  const through = pathIndex(matches[0].route[0]) + Math.floor((time - previewTraceStarted) * 42);
-  const rings = new Set(matches.flatMap(match => match.route.filter(ref => pathIndex(ref) <= through).map(ref => ref.ring)));
-  c.save();
-  c.strokeStyle = '#f9d4894d';
-  c.lineWidth = 2;
-  for (const ring of rings) {
-    const radius = stackedRadius(ring);
-    c.beginPath();
-    c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, 0, Math.PI * 2);
-    c.stroke();
-  }
-  c.restore();
-  matches.forEach(match => drawDaoArtPath(c, match, 'gold', through));
-}
-
-function drawWashRune(c: CanvasRenderingContext2D, ring: number, slot: number, rune: DaoRhyme | null): void {
-  const { x, y } = slotPos(ring, slot);
-  const suit = rune?.suit ? SUITS[rune.suit] : null;
-  c.save();
-  c.fillStyle = '#12262c';
-  c.beginPath();
-  c.arc(x, y, 6.3, 0, Math.PI * 2);
-  c.fill();
-  if (rune?.category === 'RELEASE') {
-    c.strokeStyle = suit?.color ?? '#cedbd2';
-    c.lineWidth = 1;
-    c.stroke();
-  }
-  c.fillStyle = suit?.color ?? '#92aba8';
-  c.font = '700 10px sans-serif';
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText(suit?.mark ?? '·', x, y + 0.5);
-  c.restore();
-}
 function drawPreviewPaths(c: CanvasRenderingContext2D): void {
   const st = getBattleState();
   const focus = st.hoveredSlot ?? st.inspectedSlot;
@@ -1323,7 +1234,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
   c.textAlign = 'center';
   c.font = '700 11px "Noto Serif SC", serif';
   c.fillStyle = dimmed ? '#7e9698' : hex;
-  c.fillText(`${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
+  c.fillText(node.ringEffect ? stackedRuneLabel(node.ringEffect) : `${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
   if (node.suit) {
     const suit = SUITS[node.suit];
     c.beginPath();
@@ -1776,81 +1687,26 @@ export function render(): void {
   const nodes: { r: number; s: number; y: number; node: DaoRhyme | null }[] = [];
   if (st.stacked) {
     const activeRing = st.playback ? st.playback.activeAnimRing : st.stacked.layer;
-    const washing = isStackedWashing();
-    const wash = washing ? stackedWashPreview() : null;
     if (!st.playback) {
-      const activeCards = getActiveStackedCards();
-      const realm = rule.realmIndex;
-      const liveBoard = wash?.board ?? st.board;
-      const liveTrace = traceBoardNetwork(liveBoard);
-      if (washing) {
-        drawStackedTrace(c, 0, st.board.length * SLOTS_PER_RING - 1, '#b0ece352', 1.3);
-        drawNetworkEdges(c, liveTrace.edges, 0.95);
-        const before = forecastDaoArts(st.board, activeCards, realm);
-        if (wash) {
-          const changes = compareDaoArtPaths(before, forecastDaoArts(wash.board, activeCards, realm), wash.target);
-          for (const change of changes) if (change.before) drawDaoArtPath(c, change.before, 'before');
-          for (const change of changes) if (change.after) drawDaoArtPath(c, change.after, 'after');
-        } else {
-          for (const match of before) drawDaoArtPath(c, match, 'before');
-        }
-      } else {
-        drawNetworkEdges(c, liveTrace.edges, 0.65);
-        const idOrUid = st.stacked.inspectedItem;
-        if (idOrUid) {
-          const card = getCardByUid(st.stacked.deckState, idOrUid);
-          const evalItems = card
-            ? (st.stacked.deckState.active.includes(card.uid) ? activeCards : [card])
-            : [idOrUid];
-          const matches = forecastDaoArts(st.board, evalItems, realm).filter(m =>
-            card ? m.cardUid === card.uid || m.art.id === card.artId : m.art.id === idOrUid,
-          );
-          drawInspectedDaoArt(c, matches, `${idOrUid}:${st.board.length}`);
-        }
-      }
-      for (const [ring, track] of (wash?.board ?? st.board).entries()) {
-        if (!washing && ring === activeRing) continue;
+      drawNetworkEdges(c, st.stacked.trace.edges, 0.65);
+      const art = st.stacked.inspectedArt ?? st.stacked.selectedArt;
+      if (art) drawDaoArtPath(c, artPath(st.stacked.trace, art.suit), SUITS[art.suit].color);
+      for (const [ring, track] of st.board.entries()) {
+        if (ring === activeRing) continue;
         for (const [slot, rune] of track.slots.entries()) {
-          if (washing) {
-            drawWashRune(c, ring, slot, rune);
-          } else {
-            const p = slotPos(ring, slot);
-            c.fillStyle = rune?.suit ? SUITS[rune.suit].color : '#597d82';
-            c.beginPath();
-            c.arc(p.x, p.y, 3.1, 0, Math.PI * 2);
-            c.fill();
-          }
+          const p = slotPos(ring, slot);
+          c.fillStyle = rune?.suit ? SUITS[rune.suit].color : '#597d82';
+          c.beginPath();
+          c.arc(p.x, p.y, 3.1, 0, Math.PI * 2);
+          c.fill();
         }
       }
     }
-    if (!washing) {
-      for (let s = 0; s < SLOTS_PER_RING; s++) {
-        nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: st.board[activeRing].slots[s] });
-      }
-      nodes.sort((a, b) => a.y - b.y);
-      for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
-    }    const swapFrom = washing ? st.stacked.reward?.draft.swapFrom : null;
-    if (swapFrom) {
-      const p = slotPos(swapFrom.ring, swapFrom.slot);
-      c.save();
-      c.strokeStyle = '#ffd488';
-      c.lineWidth = 2.8;
-      c.beginPath();
-      c.arc(p.x, p.y, 15, 0, Math.PI * 2);
-      c.stroke();
-      c.restore();
+    for (let s = 0; s < SLOTS_PER_RING; s++) {
+      nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: st.board[activeRing].slots[s] });
     }
-    const target = washing ? st.stacked.reward?.draft.target : null;
-    if (target) {
-      const p = slotPos(target.ring, target.slot);
-      c.save();
-      c.strokeStyle = '#a1ffe2';
-      c.lineWidth = 2.8;
-      c.beginPath();
-      c.arc(p.x, p.y, 15, 0, Math.PI * 2);
-      c.stroke();
-      c.restore();
-    }
+    nodes.sort((a, b) => a.y - b.y);
+    for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
   } else {
     for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
       for (let s = 0; s < SLOTS_PER_RING; s++) nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });

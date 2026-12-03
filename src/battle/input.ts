@@ -8,26 +8,24 @@ import {
   currentRule,
   getBattleState,
   inspectStackedItem,
-  isStackedWashing,
   placeSelectedOnSlot,
   recallSlotToHand,
   setCameraTarget,
   setHoveredSlot,
   setInspectedSlot,
   setStackedLayer,
-  setStackedWashDraft,
   type Pt,
 } from './state';
 import type { SlotRef } from './timeline';
 import { SLOTS_PER_RING, isRingLocked } from './twelveStages';
-import { describeStackedDao, SUITS } from './stackedRings';
+import { describeStackedDao } from './stackedRings';
+import { SUITS } from './daoDeck';
 
 export interface InputCallbacks {
   onZoomLabel: (zoomIn: boolean) => void;
   onRenderHand: () => void;
   onHint: (html: string) => void;
   onToast: (msg: string) => void;
-  onWashTarget: () => void;
 }
 
 export function stageToWorld(sx: number, sy: number): Pt {
@@ -40,7 +38,6 @@ export function stageToWorld(sx: number, sy: number): Pt {
 export function hitTest(sx: number, sy: number): SlotRef | null {
   const rule = currentRule();
   const stacked = getBattleState().stacked;
-  const washing = isStackedWashing();
   const wp = stageToWorld(sx, sy);
   let best: { ref: SlotRef; dist: number } | null = null;
   const start = rule.lockedRings;
@@ -49,9 +46,9 @@ export function hitTest(sx: number, sy: number): SlotRef | null {
     for (let s = 0; s < SLOTS_PER_RING; s++) {
       const p = slotPos(r, s);
       const condensed = stacked && r !== stacked.layer;
-      const iconOffset = condensed || washing ? 0 : 16;
+      const iconOffset = condensed ? 0 : 16;
       const d = Math.hypot(wp.x - p.x, wp.y - (p.y - iconOffset));
-      const radius = washing ? 10 : condensed ? 7 : 25;
+      const radius = condensed ? 7 : 25;
       if (d <= radius && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
     }
   }
@@ -73,8 +70,8 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
 
   function showStackedRune(hit: SlotRef): void {
     const rune = getBattleState().board[hit.ring].slots[hit.slot];
-    cb.onHint(rune?.suit
-      ? `第 ${hit.ring + 1} 环 · ${hit.slot + 1}眼 · ${SUITS[rune.suit].mark} ${SUITS[rune.suit].name}纹·${rune.name} · ${describeStackedDao(rune)}`
+    cb.onHint(rune?.suit && rune.ringEffect
+      ? `第 ${hit.ring + 1} 环 · ${hit.slot + 1}眼 · ${SUITS[rune.suit].mark} ${SUITS[rune.suit].name}纹 · ${describeStackedDao(rune.ringEffect)}`
       : `第 ${hit.ring + 1} 环 · ${hit.slot + 1}眼 · 顺传`);
   }
 
@@ -126,7 +123,6 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       e.preventDefault();
       const state = getBattleState();
       if (state.stacked) {
-        if (isStackedWashing()) return;
         if (Math.abs(e.deltaY) < 1 || e.timeStamp - lastLayerWheel < 140) return;
         const layer = state.stacked.layer - Math.sign(e.deltaY);
         if (setStackedLayer(layer)) {
@@ -148,8 +144,7 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
 
   canvas.addEventListener('click', (e) => {
     const st = getBattleState();
-    const washing = isStackedWashing();
-    if (dragMoved || st.playback || (st.runStatus !== 'PLAYING' && !washing)) return;
+      if (dragMoved || st.playback || st.runStatus !== 'PLAYING') return;
     const p = toCanvas(e);
     const hit = hitTest(p.x, p.y);
     if (!hit) {
@@ -157,29 +152,6 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
       return;
     }
     if (st.stacked) {
-      if (washing) {
-        const draft = st.stacked.reward?.draft;
-        if (draft?.mode === 'swap') {
-          const sameAsFrom = draft.swapFrom && draft.swapFrom.ring === hit.ring && draft.swapFrom.slot === hit.slot;
-          if (!draft.swapFrom) {
-            setStackedWashDraft({ swapFrom: hit, target: null });
-          } else if (sameAsFrom) {
-            setStackedWashDraft({ swapFrom: null, target: null });
-          } else if (!draft.target) {
-            setStackedWashDraft({ target: hit });
-          } else {
-            setStackedWashDraft({ swapFrom: hit, target: null });
-          }
-          setInspectedSlot(hit);
-          cb.onWashTarget();
-          return;
-        }
-        if (setStackedWashDraft({ target: hit })) {
-          setInspectedSlot(hit);
-          cb.onWashTarget();
-        }
-        return;
-      }
       inspectStackedItem(null);
       if (setStackedLayer(hit.ring)) cb.onRenderHand();
       setInspectedSlot(hit);

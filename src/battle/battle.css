@@ -333,8 +333,6 @@ html, body {
   font-size: 13px;
 }
 
-#stack-core { color: #ffe0a0 }
-.stack-hand-title { min-width: 81px; text-align: center; color: #b9d8d2; font-size: 14px }
 .stack-item {
   flex: 0 0 auto;
   display: grid;
@@ -350,38 +348,13 @@ html, body {
 .stack-item i { font-size: 18px; font-style: normal; color: #e9c88f }
 .stack-item b { font-size: 13px; font-weight: 700 }
 .stack-item small { font-size: 11px; color: #a2c3bc }
-.stack-item.equipped { border-color: #b29d63; background: #29332f }
-.stack-item.dormant small { color: #cdb3a0 }
+.stack-item[aria-pressed="true"] { border-color: #b29d63; background: #29332f }
 .stack-item:disabled { opacity: .65; cursor: default }
 .stack-item:not(:disabled):hover, .stack-item:focus-visible { border-color: #f2db9b; outline: 1px solid #f2db9b }
-.stack-reward p { color: #bfd9d6; font-size: 14px }
-.stack-reward .loot-card p { font-size: 13px }
-.stack-reward .loot-card.picked { opacity: 1; border-color: #e5c980; background: #2f433d }
-.stack-match { color: #c7afa0; font-size: 12px; line-height: 1.5 }
-.stack-match.active { color: #91e9ca }
 .stack-ledger { max-height: 420px; overflow: auto; padding-left: 34px; color: #a9d8cb }
 .stack-ledger li { padding: 5px 10px; border-bottom: 1px solid #294f50; font-size: 14px }
 .stack-ledger strong { margin-left: 18px; color: #ffe2a5 }
 
-#wash-board {
-  position: absolute;
-  z-index: 20;
-  top: 216px;
-  right: 22px;
-  width: 355px;
-  padding: 18px 19px;
-  border: 1px solid #71968e;
-  border-radius: 12px;
-  background: #102329f5;
-  color: #e0eee4;
-  box-shadow: 0 17px 38px #050c12aa;
-}
-#wash-board h2 { margin: 0 0 8px; font-size: 24px; color: #ffdea3 }
-#wash-board p { font-size: 13px; line-height: 1.55 }
-#wash-board .wash-location { color: #ffe1a7; min-height: 31px }
-.wash-choices { display: flex; gap: 5px; flex-wrap: wrap }
-.wash-choices button[aria-pressed="true"] { background: #4c432d; border-color: #e8bc69 }
-#confirm-wash:disabled { opacity: .48; cursor: default }
 #stage.retreat .score-panel,
 #stage.retreat #live-atk-hud,
 #stage.retreat #combo-hud,
@@ -392,17 +365,6 @@ html, body {
 #stage.retreat #jump-stage { display: none }
 #stage.retreat #stack-details { bottom: 120px }
 #stage.retreat #hint { bottom: 80px }
-.wash-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 9px; font-size: 12px; color: #bfe9e0 }
-.wash-total strong { color: #f2ce8b; font-size: 15px }
-.wash-total span { color: #8ceacf }
-.wash-total span.loss { color: #ffb29b }
-.wash-comparison { display: grid; gap: 7px; padding: 0; margin: 10px 0; max-height: 105px; overflow: auto; list-style: none }
-.wash-comparison li { display: grid; gap: 3px; color: #bfe9e0; font-size: 12px }
-.wash-comparison b { color: #f2ce8b }
-.wash-no-change { color: #bfe9e0 }
-#confirm-wash { margin-top: 8px }
-.stack-reward #shop-advance { margin-left: 10px }
-
 .orb-card {
   position: relative;
   flex: 0 0 auto;
@@ -1490,106 +1452,3 @@ html, body {
 .manga-climax.foe-turn { background: radial-gradient(circle at 50% 50%, rgba(56, 10, 18, 0.78), rgba(8, 2, 6, 0.94)); }
 
 /* === DaoRing 108-Node Network & Dao Fa Deck-Building Additions === */
-.net-stat {
-  margin-left: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  color: #8ee8ff;
-  background: rgba(14, 36, 48, 0.82);
-  border: 1px solid rgba(125, 230, 255, 0.35);
-}
-
-.deck-mini-tools {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  margin-left: 6px;
-}
-
-.deck-tool-btn {
-  padding: 5px 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.stack-item.upgraded {
-  box-shadow: 0 0 12px rgba(255, 214, 122, 0.45);
-  border-color: rgba(255, 214, 122, 0.78);
-}
-
-.arch-pill {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(8, 20, 26, 0.7);
-  color: #cfece6;
-}
-
-.lv-badge {
-  font-style: normal;
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 214, 122, 0.22);
-  color: #ffe294;
-}
-
-.deck-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.deck-inspect-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-  max-height: 360px;
-  overflow-y: auto;
-  margin: 12px 0;
-}
-
-.deck-inspect-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(12, 26, 34, 0.88);
-  border: 1px solid rgba(130, 227, 195, 0.24);
-  text-align: left;
-  font-size: 12px;
-}
-
-.deck-inspect-card.upgraded {
-  border-color: rgba(255, 214, 122, 0.65);
-}
-
-.deck-card-zone {
-  margin-top: 6px;
-  font-size: 11px;
-  color: #8fd4c4;
-}
-
-.market-tabs {
-  display: flex;
-  gap: 8px;
-  margin: 10px 0 12px;
-}
-
-.market-actions-row {
-  display: flex;
-  justify-content: flex-end;
-  margin: 8px 0 12px;
-}
-
-.wash-net-diff {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-  color: #9ce8ff;
-  margin: 6px 0;
-}
