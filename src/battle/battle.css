@@ -1871,3 +1871,19 @@ html, body {
 .pol-good { color: #82f7dc; font-weight: 600; }
 .pol-sep { color: #567672; }
 .pol-bad { color: #ffae9e; font-weight: 600; }
+
+/* 周天运转/攻击期间：底部卡牌控制台像抽屉一样下压收起到屏幕最下方，结束后拉出 */
+#dock,
+#stack-details {
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+}
+#stage.in-playback #dock {
+  transform: translate(-50%, calc(100% + 48px));
+  opacity: 0;
+  pointer-events: none;
+}
+#stage.in-playback #stack-details {
+  transform: translate(-50%, 180px);
+  opacity: 0;
+  pointer-events: none;
+}

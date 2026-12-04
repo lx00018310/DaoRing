@@ -107,6 +107,7 @@ export function updateHud(base: number, mult: number, total: number): void {
 
   const retreat = st.stacked && (st.runStatus === 'REWARD' || st.runStatus === 'ASCENDED');
   $('stage').classList.toggle('retreat', !!retreat);
+  $('stage').classList.toggle('in-playback', !!st.playback);
   $('stage-title').textContent = `第 ${rule.stageNumber} 关 · ${rule.stageTitle}`;
   const coreBadge = $('core-badge');
   coreBadge.textContent = rule.coreName && !st.stacked
@@ -260,6 +261,7 @@ export function updateBattleScore(base: number, mult: number, total: number): vo
 export function renderHand(): void {
   const st = getBattleState();
   const handEl = $('hand');
+  $('stage').classList.toggle('in-playback', !!st.playback);
   $('stack-details').hidden = !st.stacked;
   handEl.classList.toggle('stack-hand', !!st.stacked);
   if (st.stacked) {

@@ -106,6 +106,7 @@ describe('108 眼固定阵盘双槽斗法 + 过关三选一 + 三阶物理对撞
     // 原本未打出的 2 张牌保留在手牌中
     expect(after.stacked!.deckState.hand.slice(0, 2)).toEqual(kept);
     expect(after.stacked!.selectedSlots).toEqual([null, null]);
+    expect(after.stacked!.stageColliderUsed).toBe(false);
   });
 
   it('过关触发轻量 3 选 1 机缘（参悟新道法/炼化除牌/点化新环灵脉），且元婴逆变眼跨关卡持久生效', () => {

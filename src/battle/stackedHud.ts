@@ -17,7 +17,7 @@ import { RING_LAYER_NAMES } from './stackedRings';
 function colliderBadgeText(stageIndex: number, used: boolean, yuanYingSlot: number, mutatedCount: number): string {
   if (stageIndex < 3) return '筑基期 · 第4关启金丹';
   const name = stageIndex >= 9 ? '神念坍缩' : stageIndex >= 6 ? `元婴对撞(孔${yuanYingSlot + 1})` : '金丹弹射';
-  return `${name}${used ? '·已触发' : '·首攻就绪'}${mutatedCount > 0 ? ` · 逆变${mutatedCount}眼` : ''}`;
+  return `${name}${used ? '·本轮已触发' : '·每轮首攻触发'}${mutatedCount > 0 ? ` · 逆变${mutatedCount}眼` : ''}`;
 }
 
 export function renderStackedControls(

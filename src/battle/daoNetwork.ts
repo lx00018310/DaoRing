@@ -192,16 +192,17 @@ export function traceDaoNetwork(board: readonly RingTrack[], options?: TraceNetw
       const step: RingStep = { at, suit: cell?.suit, effect, mutated: mut };
       let next = i + 1;
 
-      // 1. 金丹弹射：主波首次抵达金丹环第 1 眼 (index 27) 时分出 50% 顺行金丹波从 index 0 重跑
+      // 1. 金丹弹射：主波首次抵达金丹环第 1 眼 (index 27) 时，在对角位置 (+Math.floor(9/2)=4 眼) 启用 50% 金丹光波从第 1 环重跑
+      const jdOppositeSlot = (at.slot + Math.floor(SLOTS_PER_RING / 2)) % SLOTS_PER_RING;
       if (id === 0 && canJinDan && !jinDanTriggered && i === 27) {
         jinDanTriggered = true;
         jinDanSpawnStep = path.steps.length;
         const jdId = paths.length;
-        step.split = { id: jdId, to: slotRef(0), label: '金丹弹射' };
+        step.split = { id: jdId, to: slotRef(jdOppositeSlot), label: '金丹弹射' };
         paths.push({
           id: jdId, role: 'jindan', share: 0.5, steps: [], values: emptyElements(), omniValue: 0, focus: 0,
         });
-        queue.push({ at: 0, activated: new Map() });
+        queue.push({ at: jdOppositeSlot, activated: new Map() });
       }
 
       // 2. 元婴双轨对撞：主波首次抵达元婴环递增孔位 (54 + k) 时分出阴阳逆行波，并计算首次交汇点
@@ -209,7 +210,8 @@ export function traceDaoNetwork(board: readonly RingTrack[], options?: TraceNetw
         yuanYingSpawnStep = path.steps.length;
         // 金丹波在主波走过 (yuanYingSpawnStep - jinDanSpawnStep) 步后，位于 jdPos
         const elapsed = Math.max(0, yuanYingSpawnStep - jinDanSpawnStep);
-        const jdPos = Math.min(yuanYingTargetIdx, elapsed);
+        const jdOppositeStart = Math.floor(SLOTS_PER_RING / 2);
+        const jdPos = Math.min(yuanYingTargetIdx, jdOppositeStart + elapsed);
         // 首次交汇/越过：jinDanIdx >= yinYangIdx → 中点向上取整确保永不擦肩
         const hitIdx = Math.max(0, Math.min(cells.length - 1, Math.ceil((jdPos + yuanYingTargetIdx) / 2)));
         const hitCell = cells[hitIdx];

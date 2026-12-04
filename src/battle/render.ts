@@ -38,6 +38,8 @@ interface FloatCallout {
   life: number;
   max: number;
   distinct?: boolean;
+  slotKey?: string;
+  fadingOut?: boolean;
 }
 
 interface SwordVolley {
@@ -135,26 +137,66 @@ export function getEffectiveDt(dt: number): number {
 
 const callouts: FloatCallout[] = [];
 
-/** 飘字去重合并与上限保护：防止分光多束瞬间在同一阵眼叠出重影并拖慢渲染 */
+/** 飘字管理：数字同位新出时旧数字上飘渐隐；文字特效绝不互相替换，遇近位自动错行叠放 */
 function pushCallout(item: FloatCallout): void {
-  for (let i = item.distinct ? -1 : callouts.length - 1; i >= 0; i--) {
-    const prev = callouts[i];
-    if (
-      prev.style === item.style &&
-      Math.abs(prev.x - item.x) < 38 &&
-      Math.abs(prev.y - item.y) < 34 &&
-      prev.max - prev.life < 0.28
-    ) {
-      callouts[i] = item;
-      return;
+  if (item.style === 'num') {
+    let fadingCount = 0;
+    for (let i = callouts.length - 1; i >= 0; i--) {
+      const prev = callouts[i];
+      if (prev.style !== 'num') continue;
+      const sameSlot = item.slotKey && prev.slotKey === item.slotKey;
+      const nearSpot = Math.abs(prev.x - item.x) < 42 && Math.abs(prev.y - item.y) < 48;
+      if (sameSlot || nearSpot) {
+        if (prev.fadingOut) {
+          fadingCount += 1;
+          if (fadingCount >= 2) {
+            callouts.splice(i, 1);
+          }
+        } else {
+          prev.fadingOut = true;
+          prev.vy = Math.max(prev.vy, 118);
+          prev.y -= 10;
+          prev.life = Math.min(prev.life, 0.28);
+          fadingCount += 1;
+        }
+      }
+    }
+  } else {
+    // 非数字文字特效保留更沉稳、稍慢一点的浮现节奏，与数字完全解耦且不互相替换
+    item = { ...item, vy: Math.round(item.vy * 0.62), life: item.life * 1.28, max: item.max * 1.28 };
+    for (let i = callouts.length - 1; i >= 0; i--) {
+      const prev = callouts[i];
+      if (prev.style === 'num') continue;
+      // 仅过滤同一帧/极短间隔内同位置完全相同的重复文本，其余全部保留并错开高度
+      if (
+        prev.text === item.text &&
+        Math.abs(prev.x - item.x) < 16 &&
+        Math.abs(prev.y - item.y) < 16 &&
+        prev.max - prev.life < 0.06
+      ) {
+        return;
+      }
+      if (Math.abs(prev.x - item.x) < 72 && Math.abs(prev.y - item.y) < 28) {
+        item.y = prev.y > 76 ? prev.y - 30 : prev.y + 30;
+      }
     }
   }
   callouts.push(item);
-  if (callouts.length > (item.distinct ? 23 : 14)) callouts.shift();
+  if (callouts.length > 36) {
+    const fadingIdx = callouts.findIndex(c => c.style === 'num' && c.fadingOut);
+    if (fadingIdx !== -1) {
+      callouts.splice(fadingIdx, 1);
+    } else {
+      const numIdx = callouts.findIndex(c => c.style === 'num');
+      callouts.splice(numIdx !== -1 ? numIdx : 0, 1);
+    }
+  }
 }
 const volleys: SwordVolley[] = [];
 const ripples: PulseRipple[] = [];
 const bolts: Lightning[] = [];
+const colliderRays: { x0: number; y0: number; x1: number; y1: number; life: number; max: number; color: string; width: number }[] = [];
+const taijiBursts: { x: number; y: number; life: number; max: number; maxR: number }[] = [];
 const beams: AscendBeam[] = [];
 const orbitSparks: { x: number; y: number; vx: number; vy: number; life: number; color: string }[] = [];
 
@@ -185,6 +227,8 @@ export function initRenderer(canvas: HTMLCanvasElement): void {
 }
 
 export function clearVisualEffects(): void {
+  colliderRays.length = 0;
+  taijiBursts.length = 0;
   nodeFlash.clear();
   emptyConduitSpark.clear();
   orbitSparks.length = 0;
@@ -359,14 +403,33 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
   ripples.push({ x: p.x, y: p.y, r: 12, maxR: beat.kind === 'release' ? 115 : 68, life: 0.36, max: 0.36, rgb: rgbMap[beat.kind] });
 
   if (beat.kind === 'split') {
-    sfx.chime(3);
-    pushCallout({ x: p.x, y: p.y - 44, vy: 56, text: beat.effectName ?? '分光!', color: '#78f2ff', size: 30, style: 'split', life: 0.95, max: 0.95 });
+    const eff = beat.effectName ?? '分光!';
+    if (eff.includes('金丹')) {
+      sfx.win();
+      corePulse = 1.0;
+      shake = Math.max(shake, 8);
+      const r0p = slotPos(0, (beat.at.slot + Math.floor(SLOTS_PER_RING / 2)) % SLOTS_PER_RING);
+      colliderRays.push({ x0: p.x, y0: p.y, x1: r0p.x, y1: r0p.y, life: 0.65, max: 0.65, color: '#ffd447', width: 4.5 });
+      bolts.push(makeBolt(p.x, p.y, r0p.x, r0p.y, '255,214,72'));
+      ripples.push({ x: p.x, y: p.y, r: 16, maxR: 135, life: 0.55, max: 0.55, rgb: '255,214,72' });
+      ripples.push({ x: r0p.x, y: r0p.y, r: 12, maxR: 110, life: 0.55, max: 0.55, rgb: '255,214,72' });
+      pushCallout({ x: RING_CX, y: p.y - 54, vy: 42, text: '✦ 金丹弹射 · 双波齐奔', color: '#ffe066', size: 34, style: 'crit', life: 1.25, max: 1.25 });
+    } else if (eff.includes('阴阳')) {
+      sfx.chime(5);
+      shake = Math.max(shake, 7);
+      ripples.push({ x: p.x, y: p.y, r: 14, maxR: 145, life: 0.58, max: 0.58, rgb: '224,112,255' });
+      beams.push({ x: p.x, y: p.y, life: 0.6, max: 0.6, rgb: '224,112,255' });
+      pushCallout({ x: p.x, y: p.y - 52, vy: 46, text: '✦ 元婴逆行 · 阴阳启轨', color: '#eb9eff', size: 32, style: 'reverse', life: 1.2, max: 1.2 });
+    } else {
+      sfx.chime(3);
+      pushCallout({ x: p.x, y: p.y - 44, vy: 56, text: eff, color: '#78f2ff', size: 30, style: 'split', life: 0.95, max: 0.95 });
+    }
   } else if (beat.kind === 'jump') {
     sfx.chime(5);
     beams.push({ x: p.x, y: p.y, life: 0.42, max: 0.42, rgb: '255,224,108' });
     pushCallout({ x: p.x, y: p.y - 46, vy: 64, text: '升维!', color: '#ffe47c', size: 32, style: 'jump', life: 0.95, max: 0.95 });
     const num = extractNumericOnly(beat.text);
-    if (num) pushCallout({ x: p.x + 26, y: p.y - 26, vy: 46, text: num, color: '#98ffe8', size: 22, style: 'num', life: 0.85, max: 0.85 });
+    if (num) pushCallout({ x: p.x + 24, y: p.y - 24, vy: 46, text: num, color: '#98ffe8', size: 16, style: 'num', life: 0.85, max: 0.85, slotKey: key });
   } else if (beat.kind === 'reverse') {
     sfx.chime(4);
     pushCallout({ x: p.x, y: p.y - 44, vy: 52, text: '逆流!', color: '#d4a6ff', size: 30, style: 'reverse', life: 0.95, max: 0.95 });
@@ -376,7 +439,40 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     const num = extractNumericOnly(beat.text) ?? '×2';
     pushCallout({ x: p.x, y: p.y - 48, vy: 60, text: `暴击 ${num}`, color: '#ffd86b', size: 32, style: 'crit', life: 1.0, max: 1.0 });
   } else if (beat.kind === 'ring-settle') {
-    pushCallout({ x: p.x, y: p.y - 35, vy: 46, text: beat.text, color: '#ffe89a', size: 23, style: 'num', life: 0.85, max: 0.85 });
+    const eff = beat.effectName ?? '';
+    if (eff.includes('阴阳和合') || eff.includes('周天坍缩')) {
+      sfx.win();
+      shake = Math.max(shake, eff.includes('周天坍缩') ? 18 : 12);
+      screenFlash = Math.max(screenFlash, eff.includes('周天坍缩') ? 0.55 : 0.28);
+      taijiBursts.push({ x: p.x, y: p.y, life: 1.05, max: 1.05, maxR: eff.includes('周天坍缩') ? 190 : 145 });
+      ripples.push({ x: p.x, y: p.y, r: 16, maxR: 210, life: 0.72, max: 0.72, rgb: '232,140,255' });
+      ripples.push({ x: p.x, y: p.y, r: 10, maxR: 150, life: 0.62, max: 0.62, rgb: '255,216,104' });
+      pushCallout({ x: p.x, y: p.y - 62, vy: 34, text: `✦ ${eff}`, color: '#ffe89a', size: 35, style: 'crit', life: 1.45, max: 1.45 });
+
+      const collapse = getBattleState().playback?.duel?.collider?.shenNianCollapse;
+      if (eff.includes('周天坍缩') && collapse) {
+        const suitColor = SUITS[collapse.suit].color;
+        for (const ref of collapse.resonatedSlots) {
+          const rp = slotPos(ref.ring, ref.slot);
+          nodeFlash.set(slotKey(ref.ring, ref.slot), 1.3);
+          colliderRays.push({ x0: p.x, y0: p.y, x1: rp.x, y1: rp.y, life: 0.85, max: 0.85, color: suitColor, width: 3.2 });
+          ripples.push({ x: rp.x, y: rp.y, r: 6, maxR: 54, life: 0.52, max: 0.52, rgb: '255,232,140' });
+        }
+        pushCallout({
+          x: RING_CX,
+          y: stackedCenterY() - 10,
+          vy: 28,
+          text: `✦ 神念·周天坍缩 · ${SUITS[collapse.suit].name}纹 ${collapse.resonatedSlots.length} 眼齐鸣 (+${formatQi(collapse.bonusCharge)})`,
+          color: suitColor,
+          size: 32,
+          style: 'burst',
+          life: 1.5,
+          max: 1.5,
+        });
+      }
+    } else {
+      pushCallout({ x: p.x, y: p.y - 35, vy: 46, text: beat.text, color: '#ffe89a', size: 17, style: 'num', life: 0.85, max: 0.85, slotKey: key });
+    }
   } else if (beat.kind === 'release') {
     // 主动攻击技能触发时先「蓄势暂存」在阵中，待周天运转收官时一次性多发齐射
     const isSword = beat.configId === 'dao_sword' || (beat.releaseName ?? '').includes('剑');
@@ -415,8 +511,8 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
     if (qiText) {
       pushCallout({
         x: p.x + (stacked ? (streak % 3 - 1) * 17 : 0), y: p.y - 21 - (stacked ? streak % 4 * 9 : 0),
-        vy: 52, text: qiText, color: '#ffe89a', size: stacked ? 24 + Math.min(13, streak) : 24,
-        style: 'num', life: 0.74, max: 0.74, distinct: stacked,
+        vy: 52, text: qiText, color: '#ffe89a', size: stacked ? 18 + Math.min(9, streak) : 18,
+        style: 'num', life: 0.74, max: 0.74, distinct: stacked, slotKey: key,
       });
     }
     void onHeroCutIn;
@@ -431,10 +527,11 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
         vy: 54,
         text: num,
         color: scale >= 1.3 ? '#ffe878' : num.startsWith('×') ? '#ffe284' : '#84ffe8',
-        size: Math.round(25 * scale),
+        size: Math.round(17 * scale),
         style: 'num',
         life: 0.85,
         max: 0.85,
+        slotKey: key,
       });
     }
   }
@@ -728,6 +825,14 @@ export function updateVisuals(dt: number): void {
   for (let i = bolts.length - 1; i >= 0; i--) {
     bolts[i].life -= dt;
     if (bolts[i].life <= 0) bolts.splice(i, 1);
+  }
+  for (let i = colliderRays.length - 1; i >= 0; i--) {
+    colliderRays[i].life -= dt;
+    if (colliderRays[i].life <= 0) colliderRays.splice(i, 1);
+  }
+  for (let i = taijiBursts.length - 1; i >= 0; i--) {
+    taijiBursts[i].life -= dt;
+    if (taijiBursts[i].life <= 0) taijiBursts.splice(i, 1);
   }
 }
 
@@ -1094,7 +1199,7 @@ function drawStackedEyeSymbol(
       c.stroke();
       c.shadowBlur = 0;
       c.fillStyle = '#09151c';
-      c.font = '800 10px sans-serif';
+      c.font = '700 8px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif';
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillText(String(rune?.ringEffect?.kind === 'gather' ? rune.ringEffect.amount : ''), 0, 0.5);
@@ -1577,7 +1682,16 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
     if (track.end && tNow > track.end.t + 0.16) continue;
 
     const branchIndex = track.parentId ? Number(track.id.slice(1)) : 0;
-    const offset = stacked && branchIndex ? (branchIndex % 2 ? 1 : -1) * (11 + branchIndex % 4 * 4) * stackOverlap : 0;
+    const pulseRole = track.role ?? (branchIndex ? 'branch' : 'main');
+    const offset = stacked
+      ? pulseRole === 'jindan'
+        ? -20 * stackOverlap
+        : pulseRole === 'yinyang'
+          ? 20 * stackOverlap
+          : branchIndex
+            ? (branchIndex % 2 ? 1 : -1) * (11 + branchIndex % 4 * 4) * stackOverlap
+            : 0
+      : 0;
     const pointOnRing = (ring: number, angle: number) => {
       const p = ringPointAtAngle(ring, angle);
       return offset ? { x: p.x + Math.cos(angle) * offset, y: p.y + Math.sin(angle) * offset * RING_RATIO } : p;
@@ -1594,12 +1708,18 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
         const u = (tNow - mv.t) / duration;
         moveKind = mv.kind;
         if ((mv.from.ring === mv.to.ring || stacked) && mv.from.ring >= rule.lockedRings) {
-          // 同环顺滑弧线传导：严格贴合圆环椭圆，绝不跳动
+          // 同环顺滑弧线传导：阴阳逆行波严格逆时针倒跑，其余顺时针推进
           activeRing = mv.from.ring;
           const a0 = slotAngle(mv.from.slot);
           const a1 = slotAngle(mv.to.slot);
-          let da = ((a1 - a0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
-          if (da < 0.001) da = stepAngle;
+          let da: number;
+          if (pulseRole === 'yinyang' || mv.kind === 'reverse') {
+            da = -(((a0 - a1) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2));
+            if (Math.abs(da) < 0.001) da = -stepAngle;
+          } else {
+            da = ((a1 - a0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+            if (da < 0.001) da = stepAngle;
+          }
           curAngle = a0 + da * u;
           pos = pointOnRing(activeRing, curAngle);
           onRingStream = true;
@@ -1638,9 +1758,14 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
       }
     }
 
-    const rgb = stacked ? branchIndex
-      ? blendOrbitColor(branchIndex % 2 ? [121, 233, 255] : [222, 154, 255], [255, 105, 63], orbitHeat * 0.43)
-      : orbitColor(orbitHeat)
+    const rgb = stacked
+      ? pulseRole === 'jindan'
+        ? '255,212,56'
+        : pulseRole === 'yinyang'
+          ? '226,96,255'
+          : branchIndex
+            ? blendOrbitColor(branchIndex % 2 ? [121, 233, 255] : [222, 154, 255], [255, 105, 63], orbitHeat * 0.43)
+            : orbitColor(orbitHeat)
       : moveKind === 'jump' || moveKind === 'ascend'
       ? '255,224,110'
       : moveKind === 'split'
@@ -1656,11 +1781,12 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
 
     if (onRingStream) {
       // 沿环流光带（合并路径仅 3 次描边/束，丝滑 60fps 零卡顿）：起势短凝，加速后拉长成半环炽烈流光
-      const arcSpan = 0.58 + speedNorm * 2.15;
+      const arcSpan = (pulseRole === 'jindan' || pulseRole === 'yinyang' ? 0.95 : 0.58) + speedNorm * 2.15;
+      const dirSign = pulseRole === 'yinyang' ? -1 : 1;
       const segs = 12;
       const pts: Pt[] = [];
       for (let i = 0; i <= segs; i++) {
-        pts.push(pointOnRing(activeRing, curAngle - arcSpan * (1 - i / segs)));
+        pts.push(pointOnRing(activeRing, curAngle - dirSign * arcSpan * (1 - i / segs)));
       }
       const tail = pts[0];
       const head = pts[pts.length - 1];
@@ -1738,9 +1864,13 @@ function drawActivePulses(c: CanvasRenderingContext2D): void {
 }
 
 function drawCallouts(c: CanvasRenderingContext2D): void {
-  for (const item of callouts) {
+  const ordered = [
+    ...callouts.filter(item => item.style === 'num'),
+    ...callouts.filter(item => item.style !== 'num'),
+  ];
+  for (const item of ordered) {
     const progress = 1 - item.life / item.max;
-    const a = Math.min(1, (item.life / item.max) * 1.7);
+    const a = item.fadingOut ? Math.max(0, Math.min(1, item.life / 0.28)) : Math.min(1, (item.life / item.max) * 1.7);
     const pop = progress < 0.18 ? 0.7 + (progress / 0.18) * 0.55 : 1.08;
 
     c.save();
@@ -1792,11 +1922,11 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
       c.fillStyle = '#f2dcff';
       c.fillText(item.text, 0, 0);
     } else {
-      c.font = `900 ${item.size}px "Noto Serif SC", serif`;
-      c.strokeStyle = 'rgba(4,10,14,0.92)';
-      c.lineWidth = 3.5;
+      c.font = '500 20px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif';
+      c.strokeStyle = 'rgba(4,10,14,0.9)';
+      c.lineWidth = 2.2;
       c.strokeText(item.text, 0, 0);
-      c.fillStyle = item.color;
+      c.fillStyle = '#ffffff';
       c.fillText(item.text, 0, 0);
     }
     c.restore();
@@ -1993,6 +2123,48 @@ export function render(): void {
     c.beginPath();
     c.arc(head.x, head.y, v.kind === 'sword' ? 4.2 : 8, 0, Math.PI * 2);
     c.fill();
+    c.restore();
+  }
+  // 三阶物理对撞：金丹弹射金光 & 神念周天坍缩全盘连线
+  for (const ray of retreat ? [] : colliderRays) {
+    const a = Math.max(0, ray.life / ray.max);
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = a;
+    c.strokeStyle = ray.color;
+    c.shadowColor = ray.color;
+    c.shadowBlur = 14;
+    c.lineWidth = ray.width * (0.6 + 0.6 * a);
+    c.beginPath();
+    c.moveTo(ray.x0, ray.y0);
+    c.lineTo(ray.x1, ray.y1);
+    c.stroke();
+    c.restore();
+  }
+  // 元婴阴阳和合 / 周天坍缩：旋转太极双环爆裂
+  for (const tb of retreat ? [] : taijiBursts) {
+    const u = 1 - Math.max(0, tb.life / tb.max);
+    const a = Math.max(0, tb.life / tb.max);
+    const r = 18 + tb.maxR * Math.pow(u, 0.55);
+    c.save();
+    c.translate(tb.x, tb.y);
+    c.rotate(u * Math.PI * 2.2);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = a;
+    c.strokeStyle = '#ffd866';
+    c.lineWidth = 3.5;
+    c.beginPath();
+    c.arc(0, 0, r * 0.65, 0, Math.PI);
+    c.stroke();
+    c.strokeStyle = '#e066ff';
+    c.beginPath();
+    c.arc(0, 0, r * 0.65, Math.PI, Math.PI * 2);
+    c.stroke();
+    c.strokeStyle = '#ffffff';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.stroke();
     c.restore();
   }
   for (const b of bolts) {

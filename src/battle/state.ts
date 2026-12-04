@@ -975,7 +975,7 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
     slotCombo: new Map(),
     ringStartClock: 0,
     activeAnimRing: 0,
-    currentSpeed: 2.6,
+    currentSpeed: 3.12,
     foeSim,
     duel,
     foeShownPower: 0,
@@ -1030,8 +1030,8 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
     const ringElapsed = Math.max(0, playback.clock - playback.ringStartClock);
     const ringProgress = Math.min(1, (ringElapsed % SLOTS_PER_RING) / Math.max(1, SLOTS_PER_RING - 1));
     const progress = Math.max(0, Math.min(1, playback.clock / Math.max(1, tl.maxT)));
-    const speed = stacked ? 4.0 + (6.8 + board.length * 2.05) * Math.pow(progress, 0.74)
-      : 2.6 + 10.9 * Math.pow(ringProgress, 1.8);
+    const speed = stacked ? 4.8 + (8.16 + board.length * 2.46) * Math.pow(progress, 0.74)
+      : 3.12 + 13.08 * Math.pow(ringProgress, 1.8);
     playback.currentSpeed = speed;
     playback.clock += dt * speed;
     const orbitFrac = Math.min(1, playback.clock / Math.max(1, tl.maxT + 0.4));
@@ -1247,6 +1247,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           stacked.selectedArt = null;
           stacked.selectedSlots = [null, null];
           stacked.inspectedArt = null;
+          stacked.stageColliderUsed = false;
           stacked.divinationUsedThisTurn = false;
           stacked.divinationReport = null;
         }

@@ -36,6 +36,7 @@ export interface PulseEnd {
 export interface PulseTrack {
   id: string;
   parentId?: string;
+  role?: 'main' | 'branch' | 'jindan' | 'yinyang';
   birth: number;
   start: SlotRef;
   moves: PulseMove[];
@@ -111,7 +112,7 @@ export function buildTimeline(
     if (!track) {
       // 跨环日志记录的是移动后的位置，起点要取 from
       const start = fromOf(entry) ?? ref(entry.ringIdx, entry.slotIdx);
-      track = { id, birth: 0, start, moves: [], power: [{ t: 0, baseQi: initialBaseQi, multiplier: initialMultiplier }] };
+      track = { id, role: id === 'P0' ? 'main' : 'branch', birth: 0, start, moves: [], power: [{ t: 0, baseQi: initialBaseQi, multiplier: initialMultiplier }] };
       tracks.set(id, track);
       clocks.set(id, 0);
     }
@@ -199,9 +200,11 @@ export function buildTimeline(
         const { baseQi, multiplier } = entry.spawnedPower ?? power;
         ids.forEach((childId, i) => {
           const dest = ref(entry.spawnedRings?.[i] ?? entry.ringIdx, slots[i] ?? entry.slotIdx);
+          const childRole = entry.effectName?.includes('金丹') ? 'jindan' : entry.effectName?.includes('阴阳') ? 'yinyang' : 'branch';
           const child: PulseTrack = {
             id: childId,
             parentId: entry.pulseId,
+            role: childRole,
             birth: t,
             start: here,
             moves: [{ t, from: here, to: dest, kind: 'split' }],
