@@ -168,7 +168,8 @@ describe('108 眼固定阵盘双槽斗法 + 过关三选一 + 三阶物理对撞
     state.opponent.cultivation = 1;
     const h12 = state.stacked!.deckState.hand;
     const atk12 = h12.find(c => c.role === 'attack') ?? h12[0];
-    const second12 = h12.find(c => c !== atk12) ?? h12[1];
+    const second12 = h12.find(c => c !== atk12 && c.role === 'defense') ?? h12.find(c => c !== atk12) ?? h12[1];
+    applyFoeCounterDamage(-9999999);
     selectStackedArt(atk12);
     selectStackedArt(second12);
     const pb = startZhouTianPlayback(rng)!;

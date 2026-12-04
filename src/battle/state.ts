@@ -50,6 +50,7 @@ import {
   type DaoArt, type DaoDeckState,
 } from './daoDeck';
 import { buildRingLogs, MUTATED_LABELS, traceDaoNetwork, type ColliderTraceResult, type DaoNetworkTrace } from './daoNetwork';
+import { castDivination, type DivinationReport } from './divination';
 
 export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 
@@ -224,6 +225,10 @@ export interface StackedFormation {
   rewardOptions: StackedStageRewardOption[] | null;
   lastClashSummary: string | null;
   lastColliderNotice: string | null;
+  /** 本回合是否已消耗唯一一次「卜卦」机会 */
+  divinationUsedThisTurn: boolean;
+  /** 最近一次卜卦的隐晦易卦与顺逆两极判词 */
+  divinationReport: DivinationReport | null;
 }
 
 const STACKED_PLAYER_HEALTH_RATIO = 2.5;
@@ -394,6 +399,8 @@ function createStackedFormation(rng: () => number): void {
     rewardOptions: null,
     lastClashSummary: null,
     lastColliderNotice: null,
+    divinationUsedThisTurn: false,
+    divinationReport: null,
   };
   hand = [];
   treasures = [];
@@ -441,6 +448,33 @@ export function swapStackedSlots(): boolean {
   stacked.selectedSlots = [s2, s1];
   stacked.selectedArt = s2;
   return true;
+}
+
+/** 每回合限 1 次：放入 2 张牌后进行卜卦，对魔修全部未发牌组合算平均吉凶与顺逆两极 */
+export function castStackedDivination(): DivinationReport | null {
+  if (!stacked || playback || runStatus !== 'PLAYING' || stacked.divinationUsedThisTurn) return null;
+  const [s1, s2] = stacked.selectedSlots;
+  const foeStacked = opponent.stacked;
+  if (!s1 || !s2 || !foeStacked) return null;
+
+  // 对手“还没发的牌” = 抽牌堆 + 本回合暗置手牌（对玩家来说都是尚未亮出的未发牌）
+  const unseenPool = [...foeStacked.deck.drawPile, ...foeStacked.deck.hand];
+  const report = castDivination(
+    s1,
+    s2,
+    board,
+    stacked.mutatedNodes,
+    stageIndex,
+    stacked.stageColliderUsed,
+    stacked.yuanYingSlot,
+    qi,
+    unseenPool,
+    foeStacked.trace,
+    opponent.cultivation,
+  );
+  stacked.divinationUsedThisTurn = true;
+  stacked.divinationReport = report;
+  return report;
 }
 
 function buildStackedRewardOptions(rng: () => number): StackedStageRewardOption[] {
@@ -542,6 +576,8 @@ export function advanceStackedAfterReward(rng: () => number = Math.random): Stag
   stacked.rewardOptions = null;
   stacked.lastClashSummary = null;
   stacked.lastColliderNotice = null;
+  stacked.divinationUsedThisTurn = false;
+  stacked.divinationReport = null;
   ledger = [];
   lastTurnSummary = null;
   hoveredSlot = inspectedSlot = null;
@@ -1211,6 +1247,8 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           stacked.selectedArt = null;
           stacked.selectedSlots = [null, null];
           stacked.inspectedArt = null;
+          stacked.divinationUsedThisTurn = false;
+          stacked.divinationReport = null;
         }
         cb.onPlaybackComplete(finalQi, 'CONTINUE');
       }

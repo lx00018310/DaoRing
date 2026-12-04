@@ -246,22 +246,11 @@ export function simulateOpponentTurn(
 
 export function drawStackedOpponentIntent(opponent: OpponentProfile, rng: () => number): void {
   const formation = opponent.stacked!;
-  drawDaoHand(formation.deck, 4, rng);
-  const sorted = [...formation.deck.hand].sort((a, b) =>
-    daoArtPower(b, null, formation.trace) - daoArtPower(a, null, formation.trace),
-  );
-  // 魔修确定性选出先手位 + 后手位（至少包含 1 张攻击道法，另一张从攻/守中择优）
-  const firstAtk = sorted.find(c => c.role === 'attack') ?? sorted[0];
-  const others = sorted.filter(c => c !== firstAtk);
-  const second = others[0] ?? sorted[1] ?? firstAtk;
-  // 按 50% 概率安排「先守后攻」或「先攻后守/双攻」，制造多样对位博弈
-  if (second.role === 'defense' && rng() < 0.5) {
-    formation.intent = second;
-    formation.intent2 = firstAtk;
-  } else {
-    formation.intent = firstAtk;
-    formation.intent2 = second;
-  }
+  // 将上一轮已打出的手牌投入弃牌堆，仅从「剩余未发牌」中抽取 2 张作为本回合暗牌出招
+  drawDaoHand(formation.deck, 2, rng);
+  const [c1, c2] = formation.deck.hand;
+  formation.intent = c1;
+  formation.intent2 = c2 ?? c1;
   opponent.skillName = `${formation.intent.name} → ${formation.intent2.name}`;
 }
 

@@ -1809,3 +1809,65 @@ html, body {
   font-size: 11px;
   letter-spacing: 1px;
 }
+
+/* 魔修12张红蓝光谱牌库 + 隐晦卜卦样式 */
+.foe-deck-kicker {
+  font-size: 11px;
+  color: #b7d2cd;
+  margin-right: 4px;
+}
+.foe-spectrum-chip {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-width: 1px;
+  border-style: solid;
+  background: rgba(10, 18, 24, 0.85);
+}
+.foe-spectrum-chip.is-played {
+  opacity: 0.36;
+  text-decoration: line-through;
+}
+.divination-btn {
+  padding: 4px 11px;
+  border-radius: 8px;
+  border: 1.5px solid #e0aaff;
+  background: linear-gradient(135deg, rgba(64, 28, 92, 0.92), rgba(28, 16, 48, 0.95));
+  color: #f6dcff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  align-self: flex-start;
+  transition: transform 0.14s, box-shadow 0.14s;
+}
+.divination-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 0 12px rgba(224, 170, 255, 0.45);
+}
+.divination-btn small {
+  font-size: 10px;
+  color: #d6b6ec;
+  font-weight: 500;
+}
+.hex-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.hex-good { background: rgba(0, 230, 118, 0.2); color: #7fffaa; border: 1px solid rgba(0, 230, 118, 0.45); }
+.hex-mid { background: rgba(255, 214, 70, 0.2); color: #ffe680; border: 1px solid rgba(255, 214, 70, 0.45); }
+.hex-bad { background: rgba(255, 46, 76, 0.22); color: #ff8a9b; border: 1px solid rgba(255, 46, 76, 0.45); }
+.hex-used-tag {
+  margin-left: auto;
+  font-size: 10px;
+  color: #93b5b0;
+}
+.combo-polarity-line {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pol-good { color: #82f7dc; font-weight: 600; }
+.pol-sep { color: #567672; }
+.pol-bad { color: #ffae9e; font-weight: 600; }

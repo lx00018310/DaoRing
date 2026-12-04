@@ -1,10 +1,9 @@
 // ============================================================
-// DaoRing · 双区大卡牌（⚔攻 / 🛡守）+ 先手/后手物理卡槽 + 极简组合预览 HUD
+// DaoRing · 双区大卡牌（⚔攻 / 🛡守）+ 先手/后手物理卡槽 + 隐晦卜卦（每回合限 1 次）
 // ============================================================
-import { SUITS, daoArtPower, elementMatchup, getArtNetworkModifiers, type DaoArt } from './daoDeck';
-import { traceDaoNetwork } from './daoNetwork';
-import { resolveDualSlotExchange } from './opponent';
+import { SUITS, daoArtPower, type DaoArt } from './daoDeck';
 import {
+  castStackedDivination,
   currentRule,
   getBattleState,
   inspectStackedItem,
@@ -21,83 +20,6 @@ function colliderBadgeText(stageIndex: number, used: boolean, yuanYingSlot: numb
   return `${name}${used ? '·已触发' : '·首攻就绪'}${mutatedCount > 0 ? ` · 逆变${mutatedCount}眼` : ''}`;
 }
 
-/** 极简组合预览：只算核心结论（组合形态 + 1句关键联动 + 预计总伤/承伤），绝不堆砌冗余文字 */
-function computeComboHeadline(
-  slot1: DaoArt,
-  slot2: DaoArt,
-  foe1: DaoArt,
-  foe2: DaoArt,
-  stageIndex: number,
-  stageColliderUsed: boolean,
-  yuanYingSlot: number,
-): { title: string; mechanic: string; dmgToFoe: number; dmgToPlayer: number; colliderTag: string } {
-  const st = getBattleState();
-  const formation = st.stacked!;
-  const foeTrace = st.opponent.stacked!.trace;
-
-  const col1 = !stageColliderUsed && slot1.role === 'attack';
-  const col2 = !stageColliderUsed && !col1 && slot2.role === 'attack';
-
-  const trace1 = traceDaoNetwork(st.board, {
-    mutatedNodes: formation.mutatedNodes,
-    modifiers: getArtNetworkModifiers(slot1),
-    collider: col1 ? { stageIndex, yuanYingSlot, active: true } : undefined,
-  });
-  const p1 = daoArtPower(slot1, foe1.suit, trace1, { slotIndex: 0 });
-  const f1 = daoArtPower(foe1, slot1.suit, foeTrace);
-  const ex1 = resolveDualSlotExchange(slot1, foe1, p1, f1, trace1, st.qi);
-
-  const trace2 = traceDaoNetwork(st.board, {
-    mutatedNodes: formation.mutatedNodes,
-    modifiers: getArtNetworkModifiers(slot2),
-    collider: col2 ? { stageIndex, yuanYingSlot, active: true } : undefined,
-  });
-  const p2 = daoArtPower(slot2, foe2.suit, trace2, {
-    slotIndex: 1,
-    carryBonusPct: ex1.carryOut.bonusPct,
-    carryFlatPower: ex1.carryOut.flatPower,
-    prevSlotWasAttack: slot1.role === 'attack',
-    prevSlotPower: p1,
-  });
-  const f2 = daoArtPower(foe2, slot2.suit, foeTrace);
-  const ex2 = resolveDualSlotExchange(slot2, foe2, p2, f2, trace2, Math.max(0, st.qi - ex1.damageToPlayer - ex1.selfBurn));
-
-  const title =
-    slot1.role === 'defense' && slot2.role === 'attack'
-      ? '先守后杀'
-      : slot1.role === 'attack' && slot2.role === 'defense'
-        ? '先攻后守'
-        : slot1.role === 'attack'
-          ? '双攻强压'
-          : '双守蓄势';
-
-  const hints: string[] = [];
-  if (ex1.shieldGenerated > 0) hints.push(`盾${formatQi(ex1.shieldGenerated)}`);
-  if (ex1.carryOut.bonusPct > 0 || ex1.carryOut.flatPower > 0) {
-    hints.push(`渡气后手${ex1.carryOut.bonusPct > 0 ? `+${ex1.carryOut.bonusPct}%` : ''}${ex1.carryOut.flatPower > 0 ? ` +${formatQi(ex1.carryOut.flatPower)}` : ''}`);
-  }
-  if (ex1.reflectedDamage + ex2.reflectedDamage > 0) {
-    hints.push(`反震${formatQi(ex1.reflectedDamage + ex2.reflectedDamage)}`);
-  }
-  if (slot1.role === 'attack' && slot2.role === 'attack' && foe1.role === 'defense') {
-    hints.push('先手破盾·后手直击');
-  }
-  const mechanic = hints.slice(0, 2).join(' · ') || '双槽同步对波';
-
-  let colliderTag = '';
-  if ((col1 || col2) && stageIndex >= 3) {
-    colliderTag = stageIndex >= 9 ? '✦神念坍缩' : stageIndex >= 6 ? '✦元婴逆变' : '✦金丹弹射';
-  }
-
-  return {
-    title,
-    mechanic,
-    dmgToFoe: ex1.damageToFoe + ex2.damageToFoe,
-    dmgToPlayer: ex1.damageToPlayer + ex1.selfBurn + ex2.damageToPlayer + ex2.selfBurn,
-    colliderTag,
-  };
-}
-
 export function renderStackedControls(
   hand: HTMLElement,
   layers: HTMLElement,
@@ -107,8 +29,8 @@ export function renderStackedControls(
   const state = getBattleState();
   const formation = state.stacked!;
   const rule = currentRule();
-  const foe1 = state.opponent.stacked!.intent;
-  const foe2 = state.opponent.stacked!.intent2;
+  const foeDeck = state.opponent.stacked!.deck;
+  const foeUnseenCount = foeDeck.drawPile.length + foeDeck.hand.length;
   const ready = !state.playback && state.runStatus === 'PLAYING';
 
   layers.replaceChildren(
@@ -152,19 +74,17 @@ export function renderStackedControls(
   const defaultDesc = ready
     ? formation.lastColliderNotice
       ? `✦ ${formation.lastColliderNotice}`
-      : `牌库余 ${formation.deckState.drawPile.length}/${formation.deckState.deck.length} · 先选入①先手位，后选入②后手位`
+      : `牌库余 ${formation.deckState.drawPile.length}/${formation.deckState.deck.length} · 魔修未发 ${foeUnseenCount} 张暗牌，排好双槽可卜卦一次`
     : formation.lastColliderNotice ?? '';
   description.textContent = defaultDesc;
 
   // ============================================================
-  // 上半区：① 先手位 + 互换 + ② 后手位 + 极简组合预览
+  // 上半区：① 先手位 + 互换 + ② 后手位 + 隐晦卜卦盒（每回合限 1 次）
   // ============================================================
   const stageRow = document.createElement('div');
   stageRow.className = 'slot-stage-row';
 
-  const makeSlotBox = (slotIdx: 0 | 1, mine: DaoArt | null, foe: DaoArt) => {
-    const fSuit = SUITS[foe.suit];
-    const fRole = foe.role === 'attack' ? '攻' : '守';
+  const makeSlotBox = (slotIdx: 0 | 1, mine: DaoArt | null) => {
     const box = document.createElement('button');
     box.type = 'button';
     box.className = `play-slot-box${mine ? ` filled ${mine.role === 'attack' ? 'is-atk' : 'is-def'}${mine.tier === 'apex' ? ' apex-card' : ''}` : ' empty'}`;
@@ -172,18 +92,16 @@ export function renderStackedControls(
     const title = slotIdx === 0 ? '① 先手位' : '② 后手位';
     if (!mine) {
       box.innerHTML = `
-        <div class="slot-head"><span>${title}</span><small>对位敌[${fRole}] ${fSuit.mark}${foe.name}</small></div>
-        <div class="slot-empty-tip">点击下方「攻/守」卡牌放入</div>`;
+        <div class="slot-head"><span>${title}</span><small>敌暗牌待出(余${foeUnseenCount})</small></div>
+        <div class="slot-empty-tip">点击下方「⚔攻 / 🛡守」放入</div>`;
     } else {
       const mSuit = SUITS[mine.suit];
       const mRole = mine.role === 'attack' ? '攻' : '守';
-      const mu = elementMatchup(mine, foe.suit);
       box.style.borderColor = mine.tier === 'apex' ? '#f4c553' : mSuit.color;
       box.innerHTML = `
         <div class="slot-head">
           <span class="slot-tag-num">${title}</span>
           <span class="role-badge ${mine.role === 'attack' ? 'role-atk' : 'role-def'}">${mRole}</span>
-          ${mu.label ? `<span class="mu-pill">${mu.label}</span>` : ''}
           <span class="slot-remove">×</span>
         </div>
         <div class="slot-card-main">
@@ -198,7 +116,7 @@ export function renderStackedControls(
     return box;
   };
 
-  stageRow.append(makeSlotBox(0, slot1, foe1));
+  stageRow.append(makeSlotBox(0, slot1));
 
   const swapBtn = document.createElement('button');
   swapBtn.type = 'button';
@@ -211,34 +129,61 @@ export function renderStackedControls(
   };
   stageRow.append(swapBtn);
 
-  stageRow.append(makeSlotBox(1, slot2, foe2));
+  stageRow.append(makeSlotBox(1, slot2));
 
-  // 极简组合预览条（只在选齐 2 张后展示主要信息）
-  const comboBox = document.createElement('div');
-  comboBox.className = 'combo-brief-box';
-  if (slot1 && slot2) {
-    const brief = computeComboHeadline(
-      slot1, slot2, foe1, foe2, rule.stageIndex, formation.stageColliderUsed, formation.yuanYingSlot,
-    );
-    comboBox.innerHTML = `
+  // 隐晦卜卦盒：不展示精确数值，只提供「一次卜卦」按钮 + 易卦五档 + 写法 B 顺逆两极
+  const divBox = document.createElement('div');
+  divBox.className = 'combo-brief-box';
+  const report = formation.divinationReport;
+
+  if (report) {
+    const tierClass =
+      report.hexagram === '大吉' || report.hexagram === '小吉'
+        ? 'hex-good'
+        : report.hexagram === '平卦'
+          ? 'hex-mid'
+          : 'hex-bad';
+    divBox.innerHTML = `
       <div class="combo-brief-top">
-        <b class="combo-type">${brief.title}</b>
-        <span class="combo-mech">${brief.mechanic}</span>
-        ${brief.colliderTag ? `<span class="combo-collider">${brief.colliderTag}</span>` : ''}
+        <b class="hex-badge ${tierClass}">☯ ${report.hexagram} · ${report.subtitle}</b>
+        <span class="hex-used-tag">本回合已卜</span>
       </div>
-      <div class="combo-brief-nums">
-        <span class="num-dmg">预计伤害 <b>${formatQi(brief.dmgToFoe)}</b></span>
-        <span class="num-take${brief.dmgToPlayer === 0 ? ' safe' : ''}">预计承伤 <b>${formatQi(brief.dmgToPlayer)}</b></span>
+      <div class="combo-polarity-line">
+        <span class="pol-good">顺境：${report.bestPolarity}</span>
+        <span class="pol-sep">｜</span>
+        <span class="pol-bad">逆境：${report.worstPolarity}</span>
       </div>`;
+  } else if (slot1 && slot2) {
+    const comboType =
+      slot1.role === 'defense' && slot2.role === 'attack'
+        ? '先守后杀'
+        : slot1.role === 'attack' && slot2.role === 'defense'
+          ? '先攻后守'
+          : slot1.role === 'attack'
+            ? '双攻强压'
+            : '双守蓄势';
+    const castBtn = document.createElement('button');
+    castBtn.type = 'button';
+    castBtn.className = 'divination-btn';
+    castBtn.disabled = !ready || formation.divinationUsedThisTurn;
+    castBtn.innerHTML = `☯ 卜卦问吉凶 <small>(限1次)</small>`;
+    castBtn.title = `推演当前「${comboType}」对魔修未发 ${foeUnseenCount} 张牌全部组合的卦象（不耗修为，每回合仅 1 次）`;
+    castBtn.onclick = () => {
+      if (castStackedDivination()) onSelect();
+    };
+    const subTip = document.createElement('div');
+    subTip.className = 'combo-brief-wait';
+    subTip.textContent = `当前阵势：${comboType} · 可直接出招或先卜一卦`;
+    divBox.append(castBtn, subTip);
   } else {
-    comboBox.innerHTML = `<div class="combo-brief-wait">${
-      slot1 ? '再选 1 张牌入「② 后手位」，即可预览组合效果' : '请从下方 ⚔攻 / 🛡守 两区依次选出 2 张牌'
+    divBox.innerHTML = `<div class="combo-brief-wait">${
+      slot1 ? '再选 1 张牌入「② 后手位」，可卜卦推演敌暗牌吉凶' : '上方可查看魔修12张牌库（红攻→蓝守），请选2张牌对弈'
     }</div>`;
   }
-  stageRow.append(comboBox);
+  stageRow.append(divBox);
 
   // ============================================================
-  // 下半区：清晰分成左「⚔ 进攻道法」与右「🛡 防御道法」两大醒目卡区
+  // 下半区：左「⚔ 攻」/ 右「🛡 守」醒目大卡牌区
   // ============================================================
   const splitTray = document.createElement('div');
   splitTray.className = 'hand-split-tray';
@@ -249,10 +194,8 @@ export function renderStackedControls(
   const buildCardButton = (art: DaoArt) => {
     const suit = SUITS[art.suit];
     const slotNum = slot1 === art ? 1 : slot2 === art ? 2 : 0;
-    const opposingFoe = slotNum === 2 || (slotNum === 0 && !!slot1) ? foe2 : foe1;
-    const matchup = elementMatchup(art, opposingFoe.suit);
     const charge = formation.trace.charge[art.suit];
-    const previewPower = daoArtPower(art, opposingFoe.suit, formation.trace, { slotIndex: slotNum === 2 ? 1 : 0 });
+    const basePower = daoArtPower(art, null, formation.trace, { slotIndex: slotNum === 2 ? 1 : 0 });
 
     const button = document.createElement('button');
     button.type = 'button';
@@ -270,8 +213,8 @@ export function renderStackedControls(
       </div>
       <div class="dao-card-name">${art.name}</div>
       <div class="dao-card-bottom">
-        <span class="dao-card-val">${art.role === 'attack' ? '威' : '盾'} <b>${formatQi(previewPower)}</b></span>
-        ${slotNum ? `<span class="slot-num-badge">${slotNum === 1 ? '①先手' : '②后手'}</span>` : matchup.label ? `<span class="mu-pill">${matchup.label}</span>` : ''}
+        <span class="dao-card-val">${art.role === 'attack' ? '威' : '盾'} <b>${formatQi(basePower)}</b></span>
+        ${slotNum ? `<span class="slot-num-badge">${slotNum === 1 ? '①先手' : '②后手'}</span>` : ''}
       </div>`;
     button.title = `[${art.tag}] ${art.desc}`;
 

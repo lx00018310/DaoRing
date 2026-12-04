@@ -25,7 +25,8 @@ import {
   type RunHighlights,
 } from './state';
 import { stackedInitialPower, stackedRuneLabel, stackedStageRule } from './stackedRings';
-import { ART_FORM_LABELS, SUITS } from './daoDeck';
+import { SUITS } from './daoDeck';
+import { rankFoeDeckSpectrum } from './divination';
 import { renderStackedControls } from './stackedHud';
 import type { ClashResult, OpponentProfile, OpponentTurnSim } from './opponent';
 import {
@@ -194,18 +195,21 @@ ${t.description}`
     }),
   );
   if (foe.stacked) {
-    const intents: [string, typeof foe.stacked.intent][] = [
-      ['①先手', foe.stacked.intent],
-      ['②后手', foe.stacked.intent2],
-    ];
-    for (const [label, art] of intents) {
-      const suit = SUITS[art.suit];
-      const role = art.role === 'attack' ? '攻' : '守';
+    const ranked = rankFoeDeckSpectrum(foe.stacked.deck.deck, foe.stacked.deck.discardPile, foe.stacked.trace);
+    const unseenCount = foe.stacked.deck.drawPile.length + foe.stacked.deck.hand.length;
+    const header = document.createElement('span');
+    header.className = 'foe-deck-kicker';
+    header.textContent = `魔修12张牌库(未发${unseenCount}) · 红攻→蓝守：`;
+    foeTrBar.append(header);
+    for (const item of ranked) {
+      const suit = SUITS[item.art.suit];
+      const role = item.art.role === 'attack' ? '攻' : '守';
       const chip = document.createElement('span');
-      chip.className = 'tr-chip';
-      chip.style.color = suit.color;
-      chip.textContent = `${label}[${role}] ${suit.mark}${art.name}`;
-      chip.title = ART_FORM_LABELS[art.form];
+      chip.className = `tr-chip foe-spectrum-chip${item.played ? ' is-played' : ''}`;
+      chip.style.borderColor = item.color;
+      chip.style.color = item.played ? '#7f9894' : item.color;
+      chip.textContent = `${suit.mark}${item.art.name}[${role}]${item.played ? '·已出' : ''}`;
+      chip.title = `[${item.art.tag}] ${item.art.desc} · 估威 ${formatQi(item.power)}${item.played ? '（本轮前已出）' : '（仍在未发牌堆）'}`;
       foeTrBar.append(chip);
     }
   }
@@ -358,7 +362,7 @@ export function openSpyModal(): void {
       </div>
       ${forgedBanner}
       ${foe.stacked
-        ? `<p>本轮道法 · ${SUITS[foe.stacked.intent.suit].name} · ${foe.stacked.intent.name}</p>`
+        ? `<p>魔修暗牌隐匿 · 共 ${foe.stacked.deck.deck.length} 张牌库（未发 ${foe.stacked.deck.drawPile.length + foe.stacked.deck.hand.length} 张）</p>`
         : `<div class="loot-sec-title">魔修携带的天材地宝</div><div class="loot-grid">${trHtml}</div>`}
       <div class="loot-sec-title">${foe.stacked ? '道韵阵盘 · 由低层到高层' : '魔修阵盘'}</div>
       <div class="spy-rings">${ringRows}</div>
