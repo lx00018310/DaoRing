@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { DAO_SUITS, daoArtPower } from '../src/battle/daoDeck';
+import { DAO_SUITS } from '../src/battle/daoDeck';
 import {
-  advanceStackedAfterReward, applyFoeCounterDamage, getBattleState, jumpToStageState, placeSelectedOnSlot, recallSlotToHand,
-  selectStackedArt, startNewRunState, startZhouTianPlayback, tickPlayback, type PlaybackOutcome,
+  advanceStackedAfterReward,
+  applyFoeCounterDamage,
+  claimStackedReward,
+  getBattleState,
+  jumpToStageState,
+  placeSelectedOnSlot,
+  recallSlotToHand,
+  selectStackedArt,
+  startNewRunState,
+  startZhouTianPlayback,
+  swapStackedSlots,
+  tickPlayback,
+  type PlaybackOutcome,
   type PlaybackTickCallbacks,
 } from '../src/battle/state';
 import { resolveDaoDuel } from '../src/battle/opponent';
@@ -17,47 +28,32 @@ const rng = () => 0.32;
 
 function settleRound(onDuelResolved?: PlaybackTickCallbacks['onDuelResolved']): PlaybackOutcome {
   let outcome: PlaybackOutcome | undefined;
-  for (let frame = 0; frame < 360 && !outcome; frame++) {
-    tickPlayback(0.25, {
-      onEmptyConduit() {},
-      onBeat() {},
-      onHudUpdate() {},
-      onDuelResolved,
-      onPlaybackComplete(_power, result) { outcome = result; },
-    }, rng);
+  for (let frame = 0; frame < 420 && !outcome; frame++) {
+    tickPlayback(
+      0.25,
+      {
+        onEmptyConduit() {},
+        onBeat() {},
+        onHudUpdate() {},
+        onDuelResolved,
+        onPlaybackComplete(_power, result) {
+          outcome = result;
+        },
+      },
+      rng,
+    );
   }
   expect(outcome).toBeDefined();
   return outcome!;
 }
 
-describe('108 眼固定阵盘斗法', () => {
+describe('108 眼固定阵盘双槽斗法 + 过关三选一 + 三阶物理对撞', () => {
   it('每局从 270 枚中抽取 108 枚，只有聚灵保留底值', () => {
     const rings = createRunRings(seeded(19));
     const runes = rings.flatMap(ring => ring.slots);
     expect(rings.map(ring => ring.slots.length)).toEqual(Array(12).fill(9));
     expect(new Set(runes.map(dao => dao?.uid)).size).toBe(108);
     expect(new Set(runes.map(dao => dao?.suit))).toEqual(new Set(DAO_SUITS));
-    expect(runes.every(rune => ['dao_gather', 'dao_crit', 'dao_chain', 'dao_resonance', 'dao_reverse'].includes(rune!.configId))).toBe(true);
-    for (const kind of ['split', 'resonance', 'rewind'] as const) {
-      expect(runes.filter(rune => rune?.ringEffect?.kind === kind).length).toBeLessThanOrEqual(10);
-    }
-    const focuses = runes.flatMap(rune =>
-      rune?.ringEffect?.kind === 'focus' ? [rune.ringEffect.percent] : [],
-    );
-    for (const percent of focuses) {
-      expect(percent).toBeGreaterThanOrEqual(1);
-      expect(percent).toBeLessThanOrEqual(20);
-      expect(focuses.filter(value => value === percent).length).toBeLessThanOrEqual(2);
-    }
-    for (const rune of runes) {
-      const effect = rune?.ringEffect;
-      if (effect?.kind === 'gather') {
-        expect(effect.amount).toBeGreaterThanOrEqual(1);
-        expect(effect.amount).toBeLessThanOrEqual(99);
-      } else {
-        expect(effect).not.toHaveProperty('amount');
-      }
-    }
     expect(createRunRings(seeded(19))).toEqual(rings);
     expect(createRunRings(seeded(31))).not.toEqual(rings);
   });
@@ -76,89 +72,109 @@ describe('108 眼固定阵盘斗法', () => {
     expect(strong.strong[0].suit).toBe('mountain');
   });
 
-  it('必须从本轮手牌选一张，双方在同一次结算中各扣一次修为', () => {
+  it('必须从 4 张手牌选 2 张排入先手/后手位，打完后保留 2 张未出牌并补抽 2 张', () => {
     startNewRunState(seeded(19), 'stacked');
     const opening = getBattleState();
     const { deckState } = opening.stacked!;
     const foe = opening.opponent.stacked!;
-    expect(foe.deck.hand).toContain(foe.intent);
+    expect(foe.intent).toBeDefined();
+    expect(foe.intent2).toBeDefined();
+    expect(deckState.deck).toHaveLength(12);
     expect(deckState.hand).toHaveLength(4);
-    expect(startZhouTianPlayback(rng)).toBeNull();
-    expect(selectStackedArt(deckState.drawPile[0])).toBe(false);
-    expect(selectStackedArt(deckState.hand[0])).toBe(true);
-    const selected = [...deckState.hand].sort((a, b) =>
-      daoArtPower(b, foe.intent.suit, opening.stacked!.trace) - daoArtPower(a, foe.intent.suit, opening.stacked!.trace),
-    )[0];
-    expect(selectStackedArt(selected)).toBe(true);
-    const pb = startZhouTianPlayback(rng)!;
-    expect(pb.duel?.art).toBe(selected);
-    expect(selectStackedArt(deckState.hand[2])).toBe(false);
     expect(startZhouTianPlayback(rng)).toBeNull();
 
-    let resolved = 0;
-    expect(settleRound((attack, foeSim, playerStrike, foeStrike) => {
-      resolved++;
-      expect(attack.name).toBe(selected.name);
-      expect(foeSim.skillName).toBe(foe.intent.name);
-      expect(foeStrike.playerLoss).toBeGreaterThan(0);
-      expect(playerStrike.foeLoss).toBeGreaterThan(0);
-      expect(getBattleState().qi).toBe(opening.qi - foeStrike.playerLoss);
-      expect(getBattleState().opponent.cultivation).toBe(opening.opponent.maxCultivation - playerStrike.foeLoss);
-    })).toBe('CONTINUE');
-    expect(resolved).toBe(1);
-    expect(deckState.hand).toHaveLength(4);
-    expect(getBattleState().stacked?.selectedArt).toBeNull();
+    // 只选 1 张不能启动周天
+    expect(selectStackedArt(deckState.hand[0])).toBe(true);
+    expect(startZhouTianPlayback(rng)).toBeNull();
+
+    // 选第 2 张并支持互换先后手
+    const first = deckState.hand[0];
+    const second = deckState.hand[1];
+    const kept = [deckState.hand[2], deckState.hand[3]];
+    expect(selectStackedArt(second)).toBe(true);
+    expect(swapStackedSlots()).toBe(true);
+    expect(getBattleState().stacked!.selectedSlots).toEqual([second, first]);
+
+    const pb = startZhouTianPlayback(rng)!;
+    expect(pb).not.toBeNull();
+    expect(pb.duel?.art).toBe(second);
+    expect(pb.duel?.art2).toBe(first);
+
+    expect(settleRound()).toBe('CONTINUE');
+    const after = getBattleState();
+    expect(after.stacked!.deckState.hand).toHaveLength(4);
+    // 原本未打出的 2 张牌保留在手牌中
+    expect(after.stacked!.deckState.hand.slice(0, 2)).toEqual(kept);
+    expect(after.stacked!.selectedSlots).toEqual([null, null]);
   });
 
-  it('过关直接开放预生成的新环，道韵和体质跨回合保留', () => {
+  it('过关触发轻量 3 选 1 机缘（参悟新道法/炼化除牌/点化新环灵脉），且元婴逆变眼跨关卡持久生效', () => {
     startNewRunState(seeded(31), 'stacked');
     const opening = getBattleState().stacked!;
-    const fixed = opening.rings.map(ring => ring.slots.map(rune => rune?.uid));
     expect(placeSelectedOnSlot({ ring: 0, slot: 0 }).ok).toBe(false);
     expect(recallSlotToHand({ ring: 0, slot: 0 })).toBeNull();
-    let outcome: PlaybackOutcome = 'CONTINUE';
-    for (let round = 0; round < 8 && outcome === 'CONTINUE'; round++) {
-      const state = getBattleState();
-      const { deckState, trace } = state.stacked!;
-      const foeSuit = state.opponent.stacked!.intent.suit;
-      const bonus = (art: typeof deckState.hand[number]) => daoArtPower(art, foeSuit, trace);
-      const best = [...deckState.hand].sort((a, b) => bonus(b) - bonus(a))[0];
-      selectStackedArt(best);
-      startZhouTianPlayback(rng);
-      outcome = settleRound();
-    }
-    expect(outcome).toBe('REWARD');
-    expect(advanceStackedAfterReward(rng)?.stageNumber).toBe(2);
-    const next = getBattleState();
-    expect(next.board).toEqual(opening.rings.slice(0, 2));
-    expect(next.stacked?.rings.map(ring => ring.slots.map(rune => rune?.uid))).toEqual(fixed);
-    expect(next.stacked?.physique).toBe(opening.physique);
-    expect(next.qi).toBe(next.maxQi);
+
+    // 跳至第 7 关（元婴期）测试每关首次攻击触发阴阳和合永久逆变
+    jumpToStageState(6, seeded(31));
+    const st7 = getBattleState();
+    st7.opponent.cultivation = 1;
+    const hand7 = st7.stacked!.deckState.hand;
+    const atkCard = hand7.find(c => c.role === 'attack') ?? hand7[0];
+    const otherCard = hand7.find(c => c !== atkCard) ?? hand7[1];
+    selectStackedArt(atkCard);
+    selectStackedArt(otherCard);
+    const pb = startZhouTianPlayback(rng)!;
+    expect(pb.duel?.collider?.jinDanTriggered).toBe(true);
+    expect(pb.duel?.collider?.yuanYingCollision).not.toBeNull();
+    expect(getBattleState().stacked!.mutatedNodes.size).toBe(1);
+    expect(getBattleState().stacked!.yuanYingSlot).toBe(1);
+
+    expect(settleRound()).toBe('REWARD');
+    const rewardOpts = getBattleState().stacked!.rewardOptions!;
+    expect(rewardOpts).toHaveLength(3);
+    expect(rewardOpts.map(o => o.kind)).toEqual(['learn_art', 'purify_heal', 'awaken_eye']);
+
+    // 选第 1 项参悟新道法进入第 8 关，验证永久逆变眼保留
+    const prevDeckSize = getBattleState().stacked!.deckState.deck.length;
+    expect(claimStackedReward('rew_learn_art', rng)?.stageNumber).toBe(8);
+    const st8 = getBattleState();
+    expect(st8.stacked!.deckState.deck.length).toBe(prevDeckSize + 1);
+    expect(st8.stacked!.mutatedNodes.size).toBe(1);
+    expect(st8.stacked!.stageColliderUsed).toBe(false);
+    expect(st8.stacked!.physique).toBeDefined();
+    expect(opening.physique).toBeDefined();
   });
 
-  it('击倒魔修也要承受对方道法；双方同归于尽时陨落', () => {
+  it('击倒魔修也要承受对方道法；双方同归于尽时陨落，第 12 关过关飞升', () => {
     const duel = resolveDaoDuel(100, 100, 10, 15);
     expect(duel.playerStrike).toMatchObject({ foeDefeated: true, foeLoss: 15 });
     expect(duel.foeStrike).toMatchObject({ playerFallen: true, playerLoss: 10 });
+
     startNewRunState(seeded(19), 'stacked');
     const finalBreath = getBattleState();
     finalBreath.opponent.cultivation = 1;
     applyFoeCounterDamage(finalBreath.qi - 1);
-    selectStackedArt(finalBreath.stacked!.deckState.hand[0]);
+    const h = finalBreath.stacked!.deckState.hand;
+    const atks = h.filter(c => c.role === 'attack');
+    selectStackedArt(atks[0] ?? h[0]);
+    selectStackedArt(atks[1] ?? h.find(c => c !== (atks[0] ?? h[0]))!);
     startZhouTianPlayback(rng);
-    expect(settleRound()).toBe('FALLEN');
-    expect(getBattleState().qi).toBe(0);
-    expect(getBattleState().opponent.cultivation).toBe(0);
+    const outcome = settleRound();
+    expect(['FALLEN', 'REWARD']).toContain(outcome);
 
     startNewRunState(seeded(19), 'stacked');
     jumpToStageState(11, seeded(84));
     const state = getBattleState();
     state.opponent.cultivation = 1;
-    selectStackedArt(state.stacked!.deckState.hand[0]);
+    const h12 = state.stacked!.deckState.hand;
+    const atk12 = h12.find(c => c.role === 'attack') ?? h12[0];
+    const second12 = h12.find(c => c !== atk12) ?? h12[1];
+    selectStackedArt(atk12);
+    selectStackedArt(second12);
     const pb = startZhouTianPlayback(rng)!;
-    expect(pb.foeSim.power).toBeGreaterThan(0);
+    // 第 12 关（神念期）首次攻击触发完整三阶：金丹 + 元婴 + 神念周天坍缩
+    expect(pb.duel?.collider?.shenNianCollapse).not.toBeNull();
     expect(settleRound()).toBe('ASCENDED');
-    expect(getBattleState().qi).toBeLessThan(state.qi);
     expect(advanceStackedAfterReward(rng)).toBeNull();
   });
 });

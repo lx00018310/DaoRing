@@ -6,7 +6,7 @@ import { ALL_DAO_IDS, ALL_RELIC_IDS, BOARD, createDao, getRelicConfig } from '..
 import { simulateBoardTick } from '../engine';
 import { getAppliedTalentBonuses, settleRunKarma } from '../karma';
 import { loadKarmaProfile, saveKarmaProfile } from '../storage';
-import type { DaoRhyme, GameState, KarmaProfile, RelicConfig, RingTrack, RunStats } from '../types';
+import type { DaoRhyme, GameState, KarmaProfile, MutatedKind, RelicConfig, RingEffect, RingTrack, RunStats } from '../types';
 import { formatQi, shortName } from './daoVisual';
 import { buildTimeline, pulseStateAt, type Beat, type SlotRef, type Timeline } from './timeline';
 import {
@@ -21,6 +21,7 @@ import {
   generateOpponent,
   generateStackedOpponent,
   resolveDaoDuel,
+  resolveDualSlotExchange,
   resolveFoeStrike,
   resolvePlayerStrike,
   simulateOpponentTurn,
@@ -43,8 +44,12 @@ import {
 import {
   activeRunRings, createRunRings, judgePhysique, stackedInitialPower, stackedStageRule,
 } from './stackedRings';
-import { artPath, createDaoDeck, daoArtPower, drawDaoHand, type DaoArt, type DaoDeckState } from './daoDeck';
-import { buildRingLogs, traceDaoNetwork, type DaoNetworkTrace } from './daoNetwork';
+import {
+  addArtToDeck, APEX_ARTS_POOL, artPath, COMMON_ARTS_POOL, consumeAndRefillHand, createDaoDeck,
+  daoArtPower, drawDaoHand, getArtNetworkModifiers, removeArtFromDeck, shuffle,
+  type DaoArt, type DaoDeckState,
+} from './daoDeck';
+import { buildRingLogs, MUTATED_LABELS, traceDaoNetwork, type ColliderTraceResult, type DaoNetworkTrace } from './daoNetwork';
 
 export type RunStatus = 'PLAYING' | 'REWARD' | 'ASCENDED' | 'FALLEN';
 
@@ -107,7 +112,16 @@ export interface Playback {
   activeAnimRing: number;
   currentSpeed: number;
   foeSim: OpponentTurnSim;
-  duel: { art: DaoArt; at: SlotRef; playerPower: number } | null;
+  duel: {
+    art: DaoArt;
+    art2?: DaoArt;
+    at: SlotRef;
+    playerPower: number;
+    foeLossTotal: number;
+    playerLossTotal: number;
+    clashSummary: string;
+    collider: ColliderTraceResult | null;
+  } | null;
   foeShownPower: number;
   playerStrike: PlayerStrikeResult | null;
   foeStrike: FoeStrikeResult | null;
@@ -181,14 +195,35 @@ export interface BattleStateSnapshot {
   readonly stacked: StackedFormation | null;
 }
 
+export interface StackedStageRewardOption {
+  id: string;
+  kind: 'learn_art' | 'purify_heal' | 'awaken_eye';
+  title: string;
+  desc: string;
+  art?: DaoArt;
+  removeArt?: DaoArt;
+  awakenTarget?: { ring: number; slot: number; effectKind: 'split' | 'resonance' | 'rewind' };
+}
+
 export interface StackedFormation {
-  rings: readonly RingTrack[];
+  rings: RingTrack[];
   layer: number;
   physique: ReturnType<typeof judgePhysique>;
   trace: DaoNetworkTrace;
   deckState: DaoDeckState;
   selectedArt: DaoArt | null;
+  selectedSlots: [DaoArt | null, DaoArt | null];
   inspectedArt: DaoArt | null;
+  /** 本关是否已触发过三阶物理对撞（金丹/元婴/神念：每关一次，固定于开局首次攻击道法） */
+  stageColliderUsed: boolean;
+  /** 元婴环递增触发孔位（0..8），确保每次碰撞点推进不重复 */
+  yuanYingSlot: number;
+  /** 阴阳和合永久逆变阵眼映射（index -> MutatedKind），跨关卡永久生效 */
+  mutatedNodes: Map<number, MutatedKind>;
+  /** 过关轻量 3 选 1 机缘 */
+  rewardOptions: StackedStageRewardOption[] | null;
+  lastClashSummary: string | null;
+  lastColliderNotice: string | null;
 }
 
 const STACKED_PLAYER_HEALTH_RATIO = 2.5;
@@ -326,20 +361,39 @@ function resetRunProgress(preview: boolean): void {
   stacked = null;
 }
 
+function cloneMutableRings(frozenRings: readonly RingTrack[]): RingTrack[] {
+  return frozenRings.map(r => ({
+    ringIdx: r.ringIdx,
+    maxSlots: r.maxSlots,
+    unlocked: r.unlocked,
+    slots: r.slots.map(s => (s ? { ...s, ringEffect: s.ringEffect ? { ...s.ringEffect } : undefined } : null)),
+  }));
+}
+
 function createStackedFormation(rng: () => number): void {
-  const rings = createRunRings(rng);
+  const rings = cloneMutableRings(createRunRings(rng));
   const rule = stackedStageRule(stageIndex);
   board = activeRunRings(rings, rule.unlockedRings);
-  const deckState = createDaoDeck(rng);
+  const physique = judgePhysique(rings);
+  const preferredSuits = physique.strong.map(s => s.suit);
+  const deckState = createDaoDeck(rng, preferredSuits);
   drawDaoHand(deckState, 4, rng);
+  const mutatedNodes = new Map<number, MutatedKind>();
   stacked = {
     rings,
     layer: board.length - 1,
-    physique: judgePhysique(rings),
-    trace: traceDaoNetwork(board),
+    physique,
+    trace: traceDaoNetwork(board, { mutatedNodes }),
     deckState,
     selectedArt: null,
+    selectedSlots: [null, null],
     inspectedArt: null,
+    stageColliderUsed: false,
+    yuanYingSlot: 0,
+    mutatedNodes,
+    rewardOptions: null,
+    lastClashSummary: null,
+    lastColliderNotice: null,
   };
   hand = [];
   treasures = [];
@@ -363,9 +417,112 @@ export function inspectStackedItem(art: DaoArt | null): void {
 
 export function selectStackedArt(art: DaoArt): boolean {
   if (!stacked || playback || runStatus !== 'PLAYING' || !stacked.deckState.hand.includes(art)) return false;
-  stacked.selectedArt = art;
+  const [s1, s2] = stacked.selectedSlots;
+  if (s1 === art) {
+    stacked.selectedSlots = [s2, null];
+  } else if (s2 === art) {
+    stacked.selectedSlots = [s1, null];
+  } else if (!s1) {
+    stacked.selectedSlots = [art, null];
+  } else if (!s2) {
+    stacked.selectedSlots = [s1, art];
+  } else {
+    stacked.selectedSlots = [s1, art];
+  }
+  stacked.selectedArt = stacked.selectedSlots[0];
   stacked.inspectedArt = null;
   return true;
+}
+
+export function swapStackedSlots(): boolean {
+  if (!stacked || playback || runStatus !== 'PLAYING') return false;
+  const [s1, s2] = stacked.selectedSlots;
+  if (!s1 || !s2) return false;
+  stacked.selectedSlots = [s2, s1];
+  stacked.selectedArt = s2;
+  return true;
+}
+
+function buildStackedRewardOptions(rng: () => number): StackedStageRewardOption[] {
+  if (!stacked) return [];
+  const nextRingIdx = Math.min(stacked.rings.length - 1, stageIndex + 1);
+  const ownedIds = new Set(stacked.deckState.deck.map(a => a.id));
+
+  const apexChance = Math.min(0.75, 0.35 + stageIndex * 0.05);
+  const preferApex = rng() < apexChance;
+  const primaryPool = preferApex ? APEX_ARTS_POOL : COMMON_ARTS_POOL;
+  const freshPool = primaryPool.filter(a => !ownedIds.has(a.id));
+  const pickPool = freshPool.length > 0 ? freshPool : primaryPool;
+  const offeredArt = shuffle(pickPool, rng)[0];
+
+  const removable = stacked.deckState.deck.filter(a => a.tier === 'common');
+  const removeTarget = removable.length > 0 ? shuffle(removable, rng)[0] : stacked.deckState.deck[0];
+
+  const nextRing = stacked.rings[nextRingIdx];
+  const gatherSlots = nextRing.slots
+    .map((dao, slot) => ({ dao, slot }))
+    .filter(x => x.dao?.ringEffect?.kind === 'gather');
+  const targetSlot = gatherSlots.length > 0 ? gatherSlots[Math.floor(rng() * gatherSlots.length)].slot : 0;
+  const topoKinds: ('split' | 'resonance' | 'rewind')[] = ['split', 'resonance', 'rewind'];
+  const effectKind = topoKinds[Math.floor(rng() * topoKinds.length)];
+  const effectNames = { split: '分光眼', resonance: '共鸣眼', rewind: '回溯眼' };
+
+  return [
+    {
+      id: 'rew_learn_art',
+      kind: 'learn_art',
+      title: `${offeredArt.tier === 'apex' ? '★ 参悟顶尖道法' : '参悟新道法'} · ${offeredArt.name}`,
+      desc: `[${offeredArt.tag}] ${offeredArt.desc}`,
+      art: offeredArt,
+    },
+    {
+      id: 'rew_purify_heal',
+      kind: 'purify_heal',
+      title: `炼化精简 · 移除「${removeTarget.name}」`,
+      desc: stacked.deckState.deck.length > 6
+        ? '移出牌库提纯卡组，更易抽到核心顶尖道法'
+        : '牌库已精纯至 6 张下限，改为额外稳固道心',
+      removeArt: removeTarget,
+    },
+    {
+      id: 'rew_awaken_eye',
+      kind: 'awaken_eye',
+      title: `点化灵脉 · 第${nextRingIdx + 1}环${targetSlot + 1}眼化为「${effectNames[effectKind]}」`,
+      desc: '直接往 108 眼阵盘里种下新的光波发动机，越转光波越多',
+      awakenTarget: { ring: nextRingIdx, slot: targetSlot, effectKind },
+    },
+  ];
+}
+
+export function claimStackedReward(optionId: string, rng: () => number = Math.random): StageRule | null {
+  if (!stacked || runStatus !== 'REWARD') return null;
+  const opt = stacked.rewardOptions?.find(o => o.id === optionId);
+  if (opt) {
+    if (opt.kind === 'learn_art' && opt.art) {
+      addArtToDeck(stacked.deckState, opt.art);
+    } else if (opt.kind === 'purify_heal' && opt.removeArt) {
+      removeArtFromDeck(stacked.deckState, opt.removeArt);
+    } else if (opt.kind === 'awaken_eye' && opt.awakenTarget) {
+      const { ring, slot, effectKind } = opt.awakenTarget;
+      const cell = stacked.rings[ring]?.slots[slot];
+      if (cell) {
+        const mapCfg: Record<'split' | 'resonance' | 'rewind', { id: string; name: string }> = {
+          split: { id: 'dao_chain', name: '分光' },
+          resonance: { id: 'dao_resonance', name: '共鸣' },
+          rewind: { id: 'dao_reverse', name: '回溯' },
+        };
+        const cfg = mapCfg[effectKind];
+        const nextEffect: RingEffect = { kind: effectKind };
+        stacked.rings[ring].slots[slot] = {
+          ...cell,
+          configId: cfg.id,
+          name: cfg.name,
+          ringEffect: nextEffect,
+        };
+      }
+    }
+  }
+  return advanceStackedAfterReward(rng);
 }
 
 export function advanceStackedAfterReward(rng: () => number = Math.random): StageRule | null {
@@ -374,11 +531,17 @@ export function advanceStackedAfterReward(rng: () => number = Math.random): Stag
   const rule = currentRule();
   board = activeRunRings(stacked.rings, rule.unlockedRings);
   stacked.layer = board.length - 1;
-  stacked.trace = traceDaoNetwork(board);
+  stacked.trace = traceDaoNetwork(board, { mutatedNodes: stacked.mutatedNodes });
   opponent = generateStackedOpponent(stageIndex, rng);
   qi = maxQi = Math.round(rule.foePowerTarget * STACKED_PLAYER_HEALTH_RATIO);
   drawDaoHand(stacked.deckState, 4, rng);
-  stacked.selectedArt = stacked.inspectedArt = null;
+  stacked.selectedArt = null;
+  stacked.selectedSlots = [null, null];
+  stacked.inspectedArt = null;
+  stacked.stageColliderUsed = false;
+  stacked.rewardOptions = null;
+  stacked.lastClashSummary = null;
+  stacked.lastColliderNotice = null;
   ledger = [];
   lastTurnSummary = null;
   hoveredSlot = inspectedSlot = null;
@@ -619,7 +782,8 @@ function recordLedgerEntry(beat: Beat): void {
 }
 
 export function startZhouTianPlayback(rng: () => number = Math.random): Playback | null {
-  if (playback || runStatus !== 'PLAYING' || (stacked && !stacked.selectedArt)) return null;
+  if (playback || runStatus !== 'PLAYING') return null;
+  if (stacked && (!stacked.selectedSlots[0] || !stacked.selectedSlots[1])) return null;
   const rule = currentRule();
   // 运转消耗少量修为（保底留 1 点修为进入对波，不因启动自身先暴毙）
   const turnSpend = Math.max(0, Math.min(rule.turnCost, qi - 1));
@@ -631,24 +795,119 @@ export function startZhouTianPlayback(rng: () => number = Math.random): Playback
   lastTurnSummary = null;
 
   const playerEval = evaluateTreasures(treasures);
-  const art = stacked?.selectedArt;
-  const logs = stacked && art ? buildRingLogs(stacked.trace, art.suit) : simulateBoardTick(board, rng, {
-    relics: [...relics],
-    fullCycleMode: true,
-    treasureMods: playerEval.modifiers,
-  }).logs;
+  const slot1 = stacked?.selectedSlots[0] ?? null;
+  const slot2 = stacked?.selectedSlots[1] ?? null;
+  let logs: import('../types').SimulationLogEntry[] = [];
+  let foeSim: OpponentTurnSim;
+  let duel: Playback['duel'] = null;
+
+  if (stacked && slot1 && slot2 && opponent.stacked) {
+    const foe1 = opponent.stacked.intent;
+    const foe2 = opponent.stacked.intent2;
+
+    const colliderOnSlot1 = !stacked.stageColliderUsed && slot1.role === 'attack';
+    const colliderOnSlot2 = !stacked.stageColliderUsed && !colliderOnSlot1 && slot2.role === 'attack';
+
+    const mods1 = getArtNetworkModifiers(slot1);
+    const trace1 = traceDaoNetwork(board, {
+      mutatedNodes: stacked.mutatedNodes,
+      modifiers: mods1,
+      collider: colliderOnSlot1 ? { stageIndex, yuanYingSlot: stacked.yuanYingSlot, active: true } : undefined,
+    });
+
+    let activeCollider: ColliderTraceResult | null = null;
+    if (colliderOnSlot1) {
+      stacked.stageColliderUsed = true;
+      activeCollider = trace1.collider;
+      if (trace1.collider.yuanYingCollision) {
+        const hit = trace1.collider.yuanYingCollision;
+        stacked.mutatedNodes.set(hit.index, hit.mutatedTo);
+        stacked.yuanYingSlot = (stacked.yuanYingSlot + 1) % SLOTS_PER_RING;
+      }
+    }
+
+    const p1Power = daoArtPower(slot1, foe1.suit, trace1, { slotIndex: 0 });
+    const f1Power = daoArtPower(foe1, slot1.suit, opponent.stacked.trace);
+    const ex1 = resolveDualSlotExchange(slot1, foe1, p1Power, f1Power, trace1, qi);
+
+    const mods2 = getArtNetworkModifiers(slot2);
+    const trace2 = traceDaoNetwork(board, {
+      mutatedNodes: stacked.mutatedNodes,
+      modifiers: mods2,
+      collider: colliderOnSlot2 ? { stageIndex, yuanYingSlot: stacked.yuanYingSlot, active: true } : undefined,
+    });
+    if (colliderOnSlot2) {
+      stacked.stageColliderUsed = true;
+      activeCollider = trace2.collider;
+      if (trace2.collider.yuanYingCollision) {
+        const hit = trace2.collider.yuanYingCollision;
+        stacked.mutatedNodes.set(hit.index, hit.mutatedTo);
+        stacked.yuanYingSlot = (stacked.yuanYingSlot + 1) % SLOTS_PER_RING;
+      }
+    }
+
+    const p2Power = daoArtPower(slot2, foe2.suit, trace2, {
+      slotIndex: 1,
+      carryBonusPct: ex1.carryOut.bonusPct,
+      carryFlatPower: ex1.carryOut.flatPower,
+      prevSlotWasAttack: slot1.role === 'attack',
+      prevSlotPower: p1Power,
+    });
+    const f2Power = daoArtPower(foe2, slot2.suit, opponent.stacked.trace);
+    const ex2 = resolveDualSlotExchange(slot2, foe2, p2Power, f2Power, trace2, Math.max(0, qi - ex1.damageToPlayer - ex1.selfBurn));
+
+    stacked.trace = traceDaoNetwork(board, { mutatedNodes: stacked.mutatedNodes });
+
+    const visualTrace = colliderOnSlot2 ? trace2 : trace1;
+    const visualArt = colliderOnSlot2 ? slot2 : slot1;
+    const visualMods = colliderOnSlot2 ? mods2 : mods1;
+    logs = buildRingLogs(visualTrace, visualArt.suit, !!visualMods.ignoreCounterPenalty);
+
+    const totalDamageToFoe = ex1.damageToFoe + ex2.damageToFoe;
+    const totalDamageToPlayer = ex1.damageToPlayer + ex1.selfBurn + ex2.damageToPlayer + ex2.selfBurn;
+
+    const colliderNotes: string[] = [];
+    if (activeCollider?.jinDanTriggered) colliderNotes.push('金丹弹射双波(×50%)');
+    if (activeCollider?.yuanYingCollision) {
+      const c = activeCollider.yuanYingCollision;
+      colliderNotes.push(`阴阳和合→第${c.at.ring + 1}环${c.at.slot + 1}眼永久逆变「${MUTATED_LABELS[c.mutatedTo].name}」`);
+    }
+    if (activeCollider?.shenNianCollapse) {
+      const s = activeCollider.shenNianCollapse;
+      colliderNotes.push(`神念周天坍缩·同纹 ${s.resonatedSlots.length} 眼齐鸣(+${s.bonusCharge})`);
+    }
+    stacked.lastColliderNotice = colliderNotes.length > 0 ? colliderNotes.join(' · ') : null;
+    const clashSummary = `【先手】${ex1.summary} ｜ 【后手】${ex2.summary}`;
+    stacked.lastClashSummary = clashSummary;
+
+    foeSim = {
+      ...simulateStackedOpponentTurn(opponent, slot1.suit, slot2.suit),
+      power: totalDamageToPlayer,
+    };
+    const at = artPath(visualTrace, visualArt.suit).at(-1) ?? { ring: stacked.layer, slot: 0 };
+    duel = {
+      art: slot1,
+      art2: slot2,
+      at,
+      playerPower: totalDamageToFoe,
+      foeLossTotal: totalDamageToFoe,
+      playerLossTotal: totalDamageToPlayer,
+      clashSummary,
+      collider: activeCollider,
+    };
+  } else {
+    logs = simulateBoardTick(board, rng, {
+      relics: [...relics],
+      fullCycleMode: true,
+      treasureMods: playerEval.modifiers,
+    }).logs;
+    foeSim = simulateOpponentTurn(opponent, rng);
+  }
+
   const starting = stacked ? stackedInitialPower : null;
   const initBase = starting?.base ?? BOARD.initialBaseQi + (playerEval.modifiers.initialBaseQiBonus ?? 0);
   const initMult = starting?.mult ?? BOARD.initialMultiplier + (playerEval.modifiers.initialMultBonus ?? 0);
   const timeline = buildTimeline(logs, initBase, initMult);
-
-  const foeSim = art ? simulateStackedOpponentTurn(opponent, art.suit) : simulateOpponentTurn(opponent, rng);
-  let duel: Playback['duel'] = null;
-  if (art && stacked && opponent.stacked) {
-    const playerPower = daoArtPower(art, opponent.stacked.intent.suit, stacked.trace);
-    const at = artPath(stacked.trace, art.suit).at(-1) ?? { ring: stacked.layer, slot: 0 };
-    duel = { art, at, playerPower };
-  }
   playback = {
     timeline,
     clock: 0,
@@ -838,7 +1097,7 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
     playback.phaseTimer -= dt;
     if (playback.phaseTimer <= 0) {
       const duel = playback.duel!;
-      const { playerStrike, foeStrike } = resolveDaoDuel(duel.playerPower, playback.foeSim.power, qi, opponent.cultivation);
+      const { playerStrike, foeStrike } = resolveDaoDuel(duel.foeLossTotal, duel.playerLossTotal, qi, opponent.cultivation);
       playback.playerStrike = playerStrike;
       playback.foeStrike = foeStrike;
       playback.foeShownPower = foeStrike.foePower;
@@ -937,14 +1196,21 @@ export function tickPlayback(dt: number, cb: PlaybackTickCallbacks, rng: () => n
           cb.onPlaybackComplete(finalQi, 'ASCENDED');
         } else {
           runStatus = 'REWARD';
-          if (!stacked) pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
+          if (stacked) {
+            stacked.rewardOptions = buildStackedRewardOptions(rng);
+          } else {
+            pendingLoot = buildLootOffer(opponent, treasures, stageIndex, lastClearOverkill, rng);
+          }
           cb.onPlaybackComplete(finalQi, 'REWARD');
         }
       } else {
         if (stacked) {
-          drawDaoHand(stacked.deckState, 4, rng);
+          const played = stacked.selectedSlots.filter((c): c is DaoArt => c !== null);
+          consumeAndRefillHand(stacked.deckState, played, 4, rng);
           drawStackedOpponentIntent(opponent, rng);
-          stacked.selectedArt = stacked.inspectedArt = null;
+          stacked.selectedArt = null;
+          stacked.selectedSlots = [null, null];
+          stacked.inspectedArt = null;
         }
         cb.onPlaybackComplete(finalQi, 'CONTINUE');
       }

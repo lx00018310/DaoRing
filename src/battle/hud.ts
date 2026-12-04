@@ -9,7 +9,7 @@ import { getHeroArtStyle } from './heroArts';
 import { artifactSvg } from './render';
 import { sfx } from './sfx';
 import {
-  advanceStackedAfterReward,
+  claimStackedReward,
   buyExtraLootTreasure,
   buyLootCharmUpgrade,
   buyLootMysteryTreasure,
@@ -194,14 +194,20 @@ ${t.description}`
     }),
   );
   if (foe.stacked) {
-    const art = foe.stacked.intent;
-    const suit = SUITS[art.suit];
-    const chip = document.createElement('span');
-    chip.className = 'tr-chip';
-    chip.style.color = suit.color;
-    chip.textContent = `魔修将出 ${suit.mark} ${suit.name} · ${art.name}`;
-    chip.title = ART_FORM_LABELS[art.form];
-    foeTrBar.append(chip);
+    const intents: [string, typeof foe.stacked.intent][] = [
+      ['①先手', foe.stacked.intent],
+      ['②后手', foe.stacked.intent2],
+    ];
+    for (const [label, art] of intents) {
+      const suit = SUITS[art.suit];
+      const role = art.role === 'attack' ? '攻' : '守';
+      const chip = document.createElement('span');
+      chip.className = 'tr-chip';
+      chip.style.color = suit.color;
+      chip.textContent = `${label}[${role}] ${suit.mark}${art.name}`;
+      chip.title = ART_FORM_LABELS[art.form];
+      foeTrBar.append(chip);
+    }
   }
 
   updateBattleScore(base, mult, total);
@@ -212,7 +218,7 @@ ${t.description}`
   if (st.stacked) $('window-tip').textContent = `已开放 ${rule.activeRingCount} 环 · ${activeSlots} / 108 眼`;
 
   const locked = !!st.playback || st.runStatus !== 'PLAYING';
-  $<HTMLButtonElement>('btn-run').disabled = locked || (!!st.stacked && !st.stacked.selectedArt);
+  $<HTMLButtonElement>('btn-run').disabled = locked || (!!st.stacked && (!st.stacked.selectedSlots[0] || !st.stacked.selectedSlots[1]));
   $<HTMLButtonElement>('btn-fuse').disabled = locked || !findTripleFusion();
   $<HTMLButtonElement>('btn-autofill').disabled = locked || st.hand.length === 0;
   $('btn-fuse').hidden = $('btn-autofill').hidden = !!st.stacked;
@@ -256,6 +262,7 @@ export function renderHand(): void {
     renderStackedControls(handEl, $('ring-controls'), $('ring-description'), () => {
       const power = stackedInitialPower;
       updateHud(power.base, power.mult, 0);
+      renderHand();
     });
     return;
   }
@@ -366,24 +373,36 @@ export function openSpyModal(): void {
 /** 战后一体化弹窗：上半区「免费杀人夺宝」（选 1 件魔修天材地宝 + 4~5 枚魔修道韵），下半区「修为坊市压血加购」（可选） */
 export function openRewardModal(): void {
   const modalEl = $('modal');
-  if (getBattleState().stacked) {
+  const stStacked = getBattleState().stacked;
+  if (stStacked) {
     const rule = currentRule();
     const nextRing = stackedStageRule(rule.stageIndex + 1).condenseNotice;
+    const options = stStacked.rewardOptions ?? [];
+    const cardsHtml = options
+      .map(
+        opt => `<button type="button" class="loot-card${opt.art?.tier === 'apex' ? ' apex-card' : ''}" data-rew-opt="${opt.id}">
+          <b>${opt.title}</b>
+          <p>${opt.desc}</p>
+        </button>`,
+      )
+      .join('');
     modalEl.innerHTML = `<div class="modal-card">
-      <h2>第 ${rule.stageNumber} 关已破</h2>
-      <p>${nextRing}，修为回满并抽取下一轮道法。</p>
-      <button type="button" class="primary-btn" id="btn-next-ring">踏入第 ${rule.stageNumber + 1} 关</button>
+      <h2>第 ${rule.stageNumber} 关已破 · 过关机缘（三选一）</h2>
+      <p>${nextRing}，修为回满并进入下一关。</p>
+      <div class="loot-grid">${cardsHtml}</div>
     </div>`;
-    modalEl.querySelector('#btn-next-ring')!.addEventListener('click', () => {
-      const next = advanceStackedAfterReward();
-      if (!next) return;
-      modalEl.hidden = true;
-      $<HTMLSelectElement>('jump-stage').value = String(next.stageIndex);
-      const power = stackedInitialPower;
-      updateHud(power.base, power.mult, 0);
-      resetLiveAttackHud();
-      renderHand();
-      setHint(`${next.condenseNotice} · 选择本轮道法。`);
+    modalEl.querySelectorAll<HTMLButtonElement>('[data-rew-opt]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = claimStackedReward(btn.dataset.rewOpt!);
+        if (!next) return;
+        modalEl.hidden = true;
+        $<HTMLSelectElement>('jump-stage').value = String(next.stageIndex);
+        const power = stackedInitialPower;
+        updateHud(power.base, power.mult, 0);
+        resetLiveAttackHud();
+        renderHand();
+        setHint(`${next.condenseNotice} · 选择先手与后手 2 张道法。`);
+      });
     });
     modalEl.hidden = false;
     return;

@@ -46,9 +46,9 @@ export function hitTest(sx: number, sy: number): SlotRef | null {
     for (let s = 0; s < SLOTS_PER_RING; s++) {
       const p = slotPos(r, s);
       const condensed = stacked && r !== stacked.layer;
-      const iconOffset = condensed ? 0 : 16;
+      const iconOffset = stacked ? 0 : 16;
       const d = Math.hypot(wp.x - p.x, wp.y - (p.y - iconOffset));
-      const radius = condensed ? 7 : 25;
+      const radius = stacked ? (condensed ? 11 : 20) : 25;
       if (d <= radius && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
     }
   }

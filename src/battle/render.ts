@@ -11,7 +11,8 @@ import type { ClashResult, FoeStrikeResult, OpponentTurnSim, PlayerStrikeResult 
 import type { Beat } from './timeline';
 import { SLOTS_PER_RING } from './twelveStages';
 import { artPath, SUITS } from './daoDeck';
-import { stackedRuneLabel } from './stackedRings';
+import { describeStackedDao, stackedRuneLabel } from './stackedRings';
+import { MUTATED_LABELS } from './daoNetwork';
 import type { SlotRef } from './timeline';
 import type { NetworkEdge } from './daoNetwork';
 
@@ -1018,6 +1019,239 @@ function drawPreviewPaths(c: CanvasRenderingContext2D): void {
   c.restore();
 }
 
+/**
+ * 纯几何道韵符号绘制（无云朵/闪电PNG）：
+ * - 普通聚灵：不同属性颜色的实心圆点 ●
+ * - 锋芒：锐利菱形 ◆
+ * - 分光：四角尖星 ✦
+ * - 共鸣：正六边形 ⬡
+ * - 回溯：双环折返符号 ↺
+ * 滚轮聚焦当前环时放大并显示底值/百分比。
+ */
+function drawStackedEyeSymbol(
+  c: CanvasRenderingContext2D,
+  ring: number,
+  slot: number,
+  rune: DaoRhyme | null,
+  focused: boolean,
+  isHover: boolean,
+  isMutated: boolean,
+): void {
+  const p = slotPos(ring, slot);
+  const key = slotKey(ring, slot);
+  const flash = nodeFlash.get(key) ?? 0;
+  const suit = rune?.suit ? SUITS[rune.suit] : null;
+  const color = suit?.color ?? '#6c888e';
+  const kind = rune?.ringEffect?.kind ?? 'gather';
+
+  const scale = (isHover ? 1.24 : 1) + Math.sin(flash * Math.PI) * 0.35;
+  const isGather = kind === 'gather';
+  const baseR = focused
+    ? (isGather ? 9.5 : 13.8)
+    : (isGather ? 4.3 : 6.8);
+  const r = baseR * scale;
+
+  c.save();
+  c.translate(p.x, p.y);
+
+  // 永久逆变眼（阴阳和合）：金紫太极脉冲外环
+  if (isMutated) {
+    c.save();
+    c.strokeStyle = '#e0aaff';
+    c.lineWidth = focused ? 2.6 : 1.9;
+    c.beginPath();
+    c.arc(0, 0, r + (focused ? 6.5 : 3.8) + Math.sin(time * 4 + ring + slot) * 1.4, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
+  // 悬停或触发高光环
+  if (isHover || flash > 0.08) {
+    c.save();
+    c.strokeStyle = isHover ? '#ffffff' : color;
+    c.globalAlpha = isHover ? 0.92 : Math.min(1, flash * 1.2);
+    c.lineWidth = isHover ? 2.4 : 2.0;
+    c.beginPath();
+    c.arc(0, 0, r + (focused ? 5 : 3.5), 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
+  if (focused || !isGather) {
+    c.shadowColor = color;
+    c.shadowBlur = focused ? 10 : 5;
+  }
+
+  if (kind === 'gather') {
+    // 普通聚灵：高对比属性实心圆点
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    if (focused) {
+      c.strokeStyle = '#09151c';
+      c.lineWidth = 1.6;
+      c.stroke();
+      c.shadowBlur = 0;
+      c.fillStyle = '#09151c';
+      c.font = '800 10px sans-serif';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(String(rune?.ringEffect?.kind === 'gather' ? rune.ringEffect.amount : ''), 0, 0.5);
+    }
+  } else if (kind === 'focus') {
+    // 锋芒：锐利菱形 ◆
+    c.fillStyle = '#0c1a22';
+    c.strokeStyle = color;
+    c.lineWidth = focused ? 2.6 : 1.9;
+    c.beginPath();
+    c.moveTo(0, -r * 1.15);
+    c.lineTo(r * 0.92, 0);
+    c.lineTo(0, r * 1.15);
+    c.lineTo(-r * 0.92, 0);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(0, -r * 0.45);
+    c.lineTo(r * 0.36, 0);
+    c.lineTo(0, r * 0.45);
+    c.lineTo(-r * 0.36, 0);
+    c.closePath();
+    c.fill();
+  } else if (kind === 'split') {
+    // 分光：四角尖星 ✦
+    c.fillStyle = color;
+    c.strokeStyle = '#09151c';
+    c.lineWidth = focused ? 1.5 : 1.0;
+    c.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 - Math.PI / 2;
+      const rad = i % 2 === 0 ? r * 1.18 : r * 0.38;
+      const x = Math.cos(a) * rad;
+      const y = Math.sin(a) * rad;
+      if (i === 0) c.moveTo(x, y);
+      else c.lineTo(x, y);
+    }
+    c.closePath();
+    c.fill();
+    c.stroke();
+  } else if (kind === 'resonance') {
+    // 共鸣：正六边形 ⬡
+    c.fillStyle = '#0c1a22';
+    c.strokeStyle = color;
+    c.lineWidth = focused ? 2.6 : 1.9;
+    c.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 6;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) c.moveTo(x, y);
+      else c.lineTo(x, y);
+    }
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = color;
+    c.beginPath();
+    c.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+    c.fill();
+  } else {
+    // 回溯：双环折返符号 ↺
+    c.fillStyle = '#0c1a22';
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = color;
+    c.lineWidth = focused ? 2.6 : 1.9;
+    c.beginPath();
+    c.arc(0, 0, r * 0.88, -Math.PI * 0.65, Math.PI * 1.12);
+    c.stroke();
+    // 折返箭头
+    const ax = Math.cos(-Math.PI * 0.65) * r * 0.88;
+    const ay = Math.sin(-Math.PI * 0.65) * r * 0.88;
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(ax - r * 0.32, ay - r * 0.12);
+    c.lineTo(ax + r * 0.28, ay - r * 0.34);
+    c.lineTo(ax + r * 0.12, ay + r * 0.28);
+    c.closePath();
+    c.fill();
+  }
+
+  // 聚焦环时在非聚灵特殊眼下方标注简洁标签
+  if (focused && !isGather && rune?.ringEffect) {
+    c.shadowBlur = 0;
+    c.fillStyle = '#eefaf6';
+    c.font = '700 11px "Noto Serif SC", sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'top';
+    c.fillText(stackedRuneLabel(rune.ringEffect), 0, r + 5);
+  }
+  c.restore();
+}
+
+/** 鼠标悬停任意阵眼时，在节点旁绘制清晰的悬浮详情卡片 */
+function drawHoveredEyeTooltip(c: CanvasRenderingContext2D): void {
+  const st = getBattleState();
+  if (!st.stacked || st.playback) return;
+  const focus = st.hoveredSlot ?? st.inspectedSlot;
+  if (!focus) return;
+  const rune = st.board[focus.ring]?.slots[focus.slot];
+  if (!rune || !rune.suit || !rune.ringEffect) return;
+
+  const p = slotPos(focus.ring, focus.slot);
+  const suit = SUITS[rune.suit];
+  const idx = focus.ring * SLOTS_PER_RING + focus.slot;
+  const mut = st.stacked.mutatedNodes.get(idx);
+
+  const line1 = `第 ${focus.ring + 1} 环 · ${focus.slot + 1} 眼  ${suit.mark} ${suit.name}纹`;
+  const line2 = describeStackedDao(rune.ringEffect);
+  const line3 = mut ? `✦ 阴阳逆变「${MUTATED_LABELS[mut].name}」：${MUTATED_LABELS[mut].desc}` : '';
+
+  c.save();
+  c.font = '700 13px "Noto Serif SC", sans-serif';
+  const w1 = c.measureText(line1).width;
+  c.font = '600 12px sans-serif';
+  const w2 = c.measureText(line2).width;
+  const w3 = line3 ? c.measureText(line3).width : 0;
+  const boxW = Math.max(w1, w2, w3) + 26;
+  const boxH = line3 ? 72 : 52;
+
+  let bx = p.x + 22;
+  let by = p.y - boxH - 12;
+  if (bx + boxW > STAGE_W - 24) bx = p.x - boxW - 22;
+  if (by < 110) by = p.y + 22;
+
+  c.fillStyle = 'rgba(8, 19, 26, 0.94)';
+  c.strokeStyle = mut ? '#e0aaff' : suit.color;
+  c.lineWidth = 1.8;
+  c.shadowColor = 'rgba(0,0,0,0.65)';
+  c.shadowBlur = 16;
+  c.beginPath();
+  c.roundRect(bx, by, boxW, boxH, 10);
+  c.fill();
+  c.stroke();
+  c.shadowBlur = 0;
+
+  c.textAlign = 'left';
+  c.textBaseline = 'top';
+  c.font = '700 13px "Noto Serif SC", sans-serif';
+  c.fillStyle = suit.color;
+  c.fillText(line1, bx + 13, by + 10);
+
+  c.font = '600 12px sans-serif';
+  c.fillStyle = '#e5f6f1';
+  c.fillText(line2, bx + 13, by + 30);
+
+  if (line3) {
+    c.fillStyle = '#f0c8ff';
+    c.fillText(line3, bx + 13, by + 49);
+  }
+  c.restore();
+}
+
 function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, node: DaoRhyme | null): void {
   const st = getBattleState();
   const p = slotPos(ring, slot);
@@ -1694,19 +1928,19 @@ export function render(): void {
       for (const [ring, track] of st.board.entries()) {
         if (ring === activeRing) continue;
         for (const [slot, rune] of track.slots.entries()) {
-          const p = slotPos(ring, slot);
-          c.fillStyle = rune?.suit ? SUITS[rune.suit].color : '#597d82';
-          c.beginPath();
-          c.arc(p.x, p.y, 3.1, 0, Math.PI * 2);
-          c.fill();
+          const idx = ring * SLOTS_PER_RING + slot;
+          const isHover = st.hoveredSlot?.ring === ring && st.hoveredSlot?.slot === slot;
+          drawStackedEyeSymbol(c, ring, slot, rune, false, isHover, st.stacked.mutatedNodes.has(idx));
         }
       }
     }
+    // 聚焦环（滚轮切换时）放大显示纯几何符号，不再使用旧云朵/闪电图形
     for (let s = 0; s < SLOTS_PER_RING; s++) {
-      nodes.push({ r: activeRing, s, y: slotPos(activeRing, s).y, node: st.board[activeRing].slots[s] });
+      const idx = activeRing * SLOTS_PER_RING + s;
+      const isHover = st.hoveredSlot?.ring === activeRing && st.hoveredSlot?.slot === s;
+      drawStackedEyeSymbol(c, activeRing, s, st.board[activeRing].slots[s], true, isHover, st.stacked.mutatedNodes.has(idx));
     }
-    nodes.sort((a, b) => a.y - b.y);
-    for (const n of nodes) drawStarNode(c, n.r, n.s, n.node);
+    drawHoveredEyeTooltip(c);
   } else {
     for (let r = rule.lockedRings; r < rule.unlockedRings; r++) {
       for (let s = 0; s < SLOTS_PER_RING; s++) nodes.push({ r, s, y: slotPos(r, s).y, node: st.board[r].slots[s] });

@@ -10,7 +10,7 @@ import { simulateBoardTick } from '../engine';
 import type { DaoRhyme, DaoSuit, RingTrack } from '../types';
 import { FOE_CUTIN_STYLE, type FoeArt } from './foes';
 import { activeRunRings, createRunRings, stackedStageRule } from './stackedRings';
-import { createDaoDeck, daoArtPower, drawDaoHand, type DaoArt, type DaoDeckState } from './daoDeck';
+import { createDaoDeck, daoArtPower, drawDaoHand, elementMatchup, type DaoArt, type DaoDeckState } from './daoDeck';
 import { traceDaoNetwork, type DaoNetworkTrace } from './daoNetwork';
 import {
   ALL_RECIPES,
@@ -42,7 +42,7 @@ export interface OpponentProfile {
   powerScale: number;
   isHighRollBoss: boolean;
   allDaos: DaoRhyme[];
-  stacked?: { deck: DaoDeckState; trace: DaoNetworkTrace; intent: DaoArt };
+  stacked?: { deck: DaoDeckState; trace: DaoNetworkTrace; intent: DaoArt; intent2: DaoArt };
 }
 
 export interface OpponentTurnSim {
@@ -246,11 +246,23 @@ export function simulateOpponentTurn(
 
 export function drawStackedOpponentIntent(opponent: OpponentProfile, rng: () => number): void {
   const formation = opponent.stacked!;
-  drawDaoHand(formation.deck, 3, rng);
-  formation.intent = formation.deck.hand.reduce((best, card) =>
-    daoArtPower(card, null, formation.trace) > daoArtPower(best, null, formation.trace) ? card : best,
+  drawDaoHand(formation.deck, 4, rng);
+  const sorted = [...formation.deck.hand].sort((a, b) =>
+    daoArtPower(b, null, formation.trace) - daoArtPower(a, null, formation.trace),
   );
-  opponent.skillName = formation.intent.name;
+  // 魔修确定性选出先手位 + 后手位（至少包含 1 张攻击道法，另一张从攻/守中择优）
+  const firstAtk = sorted.find(c => c.role === 'attack') ?? sorted[0];
+  const others = sorted.filter(c => c !== firstAtk);
+  const second = others[0] ?? sorted[1] ?? firstAtk;
+  // 按 50% 概率安排「先守后攻」或「先攻后守/双攻」，制造多样对位博弈
+  if (second.role === 'defense' && rng() < 0.5) {
+    formation.intent = second;
+    formation.intent2 = firstAtk;
+  } else {
+    formation.intent = firstAtk;
+    formation.intent2 = second;
+  }
+  opponent.skillName = `${formation.intent.name} → ${formation.intent2.name}`;
 }
 
 export function generateStackedOpponent(stage: number, rng: () => number): OpponentProfile {
@@ -264,23 +276,178 @@ export function generateStackedOpponent(stage: number, rng: () => number): Oppon
     skillName: '', unlockedRings: board.length, board, treasures: [], evaluation: evaluateTreasures([]),
     cultivation: target, maxCultivation: target, estimatedPower: target, powerScale: 1, isHighRollBoss: false,
     allDaos: board.flatMap(r => r.slots.filter((n): n is DaoRhyme => n !== null)),
-    stacked: { trace, deck, intent: deck.drawPile[0] },
+    stacked: { trace, deck, intent: deck.drawPile[0], intent2: deck.drawPile[1] ?? deck.drawPile[0] },
   };
   drawStackedOpponentIntent(profile, rng);
   return profile;
 }
 
-export function simulateStackedOpponentTurn(opponent: OpponentProfile, opposingSuit: DaoSuit): OpponentTurnSim {
-  const { trace, intent } = opponent.stacked!;
+export function simulateStackedOpponentTurn(
+  opponent: OpponentProfile,
+  opposingSuit1: DaoSuit,
+  opposingSuit2?: DaoSuit,
+): OpponentTurnSim {
+  const { trace, intent, intent2 } = opponent.stacked!;
+  const p1 = daoArtPower(intent, opposingSuit1, trace);
+  const p2 = daoArtPower(intent2, opposingSuit2 ?? opposingSuit1, trace);
+  const totalAtk = (intent.role === 'attack' ? p1 : 0) + (intent2.role === 'attack' ? p2 : 0);
   return {
-    power: daoArtPower(intent, opposingSuit, trace),
-    skillName: intent.name,
-    attackCount: 1,
+    power: Math.max(0, totalAtk),
+    skillName: `${intent.name} → ${intent2.name}`,
+    attackCount: Number(intent.role === 'attack') + Number(intent2.role === 'attack'),
     critCount: 0,
     splitCount: 0,
     jumpCount: 0,
-    attackKinds: [intent.kind],
+    attackKinds: [intent.kind, intent2.kind],
     evaluation: opponent.evaluation,
+  };
+}
+
+export interface SlotCarryOver {
+  bonusPct: number;
+  flatPower: number;
+}
+
+export interface DualSlotExchangeResult {
+  damageToFoe: number;
+  damageToPlayer: number;
+  selfBurn: number;
+  shieldGenerated: number;
+  reflectedDamage: number;
+  carryOut: SlotCarryOver;
+  summary: string;
+}
+
+/**
+ * 确定性单槽位同步对位结算（先手对先手 / 后手对后手）：
+ * 支持 攻vs攻、守vs攻（化盾反震 / 蓄势渡气 / 借力吸敌 / 镜盾 / 轮回反伤）、攻vs守（破盾）、守vs守（双守渡气）。
+ */
+export function resolveDualSlotExchange(
+  playerArt: DaoArt,
+  foeArt: DaoArt,
+  playerPower: number,
+  foePower: number,
+  playerTrace: DaoNetworkTrace,
+  playerCult: number,
+): DualSlotExchangeResult {
+  const matchup = elementMatchup(playerArt, foeArt.suit);
+  const branches = Math.max(0, playerTrace.paths.length - 1);
+  const rewinds = playerTrace.rewindCount;
+  let damageToFoe = 0;
+  let damageToPlayer = 0;
+  let selfBurn = 0;
+  let shieldGenerated = 0;
+  let reflectedDamage = 0;
+  const carryOut: SlotCarryOver = { bonusPct: 0, flatPower: 0 };
+
+  if (playerArt.form === 'apex_blood_burn') {
+    selfBurn = Math.max(1, Math.round(playerCult * 0.12));
+  }
+
+  const piercesShield = playerArt.form === 'apex_blood_burn' || playerArt.form === 'apex_tribulation';
+
+  if (playerArt.role === 'attack' && foeArt.role === 'attack') {
+    damageToFoe = playerPower;
+    damageToPlayer = foePower;
+    if (matchup.invertedAbsorb) {
+      const stolen = Math.round(foePower * 0.3);
+      damageToFoe += stolen;
+      damageToPlayer = Math.max(0, damageToPlayer - stolen);
+    }
+    return {
+      damageToFoe,
+      damageToPlayer,
+      selfBurn,
+      shieldGenerated,
+      reflectedDamage,
+      carryOut,
+      summary: `攻对攻：我方「${playerArt.name}」造成 ${damageToFoe}，承受魔修「${foeArt.name}」${damageToPlayer}`,
+    };
+  }
+
+  if (playerArt.role === 'attack' && foeArt.role === 'defense') {
+    const blocked = piercesShield ? 0 : foePower;
+    damageToFoe = Math.max(0, playerPower - blocked);
+    // 若魔修防牌反震，且未被击穿，反震 35% 溢出盾
+    if (!piercesShield && foePower > playerPower && foeArt.form === 'guard_reflect') {
+      damageToPlayer = Math.round((foePower - playerPower) * 0.35);
+    }
+    return {
+      damageToFoe,
+      damageToPlayer,
+      selfBurn,
+      shieldGenerated,
+      reflectedDamage,
+      carryOut,
+      summary: piercesShield
+        ? `破盾直击：我方「${playerArt.name}」无视护盾造成 ${damageToFoe}`
+        : `攻撞守：我方「${playerArt.name}」(${playerPower}) 击打敌盾(${foePower})，净伤 ${damageToFoe}`,
+    };
+  }
+
+  if (playerArt.role === 'defense' && foeArt.role === 'attack') {
+    let effFoePower = foePower;
+    if (playerArt.form === 'apex_mirror_shield') {
+      const reduction = Math.min(0.6, branches * 0.12);
+      effFoePower = Math.round(effFoePower * (1 - reduction));
+    }
+    shieldGenerated = playerPower;
+    const blocked = Math.min(shieldGenerated, effFoePower);
+    const overflowShield = Math.max(0, shieldGenerated - effFoePower);
+    damageToPlayer = Math.max(0, effFoePower - shieldGenerated);
+
+    // 1. 化盾反震 / 镜花盾 / 镇海盾
+    if (playerArt.form === 'guard_reflect') {
+      const reflectRatio = 0.55 + rewinds * 0.2;
+      reflectedDamage = Math.round(overflowShield * reflectRatio);
+    } else if (playerArt.form === 'apex_mirror_shield') {
+      reflectedDamage = Math.round(overflowShield * 0.3 + blocked * 0.2);
+    } else if (playerArt.form === 'apex_abyss_guard') {
+      reflectedDamage = Math.round(overflowShield * 0.5);
+      carryOut.flatPower += Math.round(overflowShield * 0.5);
+    } else if (playerArt.form === 'apex_rewind_shield' && damageToPlayer > 0) {
+      // 护盾被击穿时触发强制回溯反伤
+      reflectedDamage = Math.round(shieldGenerated * 0.65);
+    } else if (playerArt.form === 'apex_borrow_force' && matchup.label === '克制') {
+      reflectedDamage = Math.round(foePower * 0.55);
+      carryOut.bonusPct += 25;
+    }
+
+    // 2. 蓄势渡气 / 太极化劲 / 残影续波 / 无极盾
+    if (playerArt.form === 'guard_channel' || playerArt.form === 'apex_primordial_guard') {
+      carryOut.bonusPct += Math.min(60, Math.round(playerTrace.totalFocus * 0.6) + branches * 10);
+      carryOut.flatPower += Math.round(overflowShield * 0.45);
+      if (matchup.label === '克制') carryOut.flatPower += Math.round(foePower * 0.3);
+    } else if (playerArt.form === 'apex_taiji_guard') {
+      carryOut.flatPower += blocked;
+    } else if (playerArt.form === 'apex_echo_ward') {
+      carryOut.bonusPct += Math.min(88, Math.max(1, branches) * 22);
+    }
+
+    damageToFoe = reflectedDamage;
+    return {
+      damageToFoe,
+      damageToPlayer,
+      selfBurn,
+      shieldGenerated,
+      reflectedDamage,
+      carryOut,
+      summary: `守接攻：我方「${playerArt.name}」化盾 ${shieldGenerated} 抵挡 ${blocked}${reflectedDamage > 0 ? ` · 反震 ${reflectedDamage}` : ''}${carryOut.flatPower > 0 || carryOut.bonusPct > 0 ? ` · 渡气后手` : ''}`,
+    };
+  }
+
+  // 双守（守对守）：蓄势渡气到后手位
+  shieldGenerated = playerPower;
+  carryOut.bonusPct += Math.min(60, Math.round(playerTrace.totalFocus * 0.5) + branches * 12 + 15);
+  carryOut.flatPower += Math.round(shieldGenerated * 0.35);
+  return {
+    damageToFoe: 0,
+    damageToPlayer: 0,
+    selfBurn,
+    shieldGenerated,
+    reflectedDamage: 0,
+    carryOut,
+    summary: `守对守：我方「${playerArt.name}」蓄势渡气，为后手注入 +${carryOut.bonusPct}% / +${carryOut.flatPower}`,
   };
 }
 

@@ -13,6 +13,9 @@ export type RingEffect =
   | { kind: 'focus'; percent: number }
   | { kind: 'split' | 'resonance' | 'rewind' };
 
+/** 元婴「阴阳和合」永久逆变类型：太极聚渊 / 阴阳锋芒 / 混沌奇点 */
+export type MutatedKind = 'taiji_gather' | 'yinyang_focus' | 'chaos_singularity';
+
 /** 效果种类（由配置 effect 字段驱动，引擎按此分派） */
 export type EffectKind =
   | 'CHAIN_SPLIT'
