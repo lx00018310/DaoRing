@@ -16,12 +16,20 @@ import { MUTATED_LABELS } from './daoNetwork';
 import type { SlotRef } from './timeline';
 import type { NetworkEdge } from './daoNetwork';
 
-import { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W } from './layout';
+import {
+  BASE_R, FONT_SCALE, FOE_POS, FOE_SCALE, HERO_ANCHOR, HERO_DRAW, HERO_HIT, LAYOUT_MODE, LAYOUT_VERSION,
+  PLAY_RING_SCALE, PREP_ASPECT, PREP_CENTER_X, PREP_CENTER_Y, RING_CX, RING_CY, RING_GAP, RING_RATIO, RING_SCALE, SCENE_TOP, SKY_Y,
+  STAGE_H, STAGE_W, WORLD_SCALE, ZOOM_PIVOT,
+} from './layout';
 export { BASE_R, FOE_POS, HERO_ANCHOR, RING_CX, RING_CY, RING_GAP, RING_RATIO, STAGE_H, STAGE_W };
+
+/** 画布字号：竖屏下按 FONT_SCALE 放大，保证手机上可读 */
+function fpx(n: number): number {
+  return Math.round(n * FONT_SCALE * 10) / 10;
+}
 
 const RUNES = '乾坤震巽坎离艮兑太虚周天剑气分光升维破妄归宗无极青竹雷劫'.split('');
 const STACK_RADIUS = 236;
-const PREP_CENTER_Y = 424;
 let stackOverlap = 0;
 let stackRingCount = 1;
 
@@ -220,6 +228,16 @@ const motes = Array.from({ length: 48 }, (_, i) => ({
   rgb: i % 3 === 0 ? '255,222,126' : '118,255,232',
 }));
 
+let motesLayoutVersion = LAYOUT_VERSION;
+function reseedMotesIfLayoutChanged(): void {
+  if (motesLayoutVersion === LAYOUT_VERSION) return;
+  motesLayoutVersion = LAYOUT_VERSION;
+  for (const m of motes) {
+    m.x = Math.random() * STAGE_W;
+    m.y = Math.random() * STAGE_H;
+  }
+}
+
 export function initRenderer(canvas: HTMLCanvasElement): void {
   const c = canvas.getContext('2d');
   if (!c) throw new Error('Canvas 2D unavailable');
@@ -245,10 +263,10 @@ export function spawnPlaceRipple(ring: number, slot: number, rgb: string): void 
 }
 
 export function triggerFoeCounterFx(rgb: string, counter: number): void {
-  bolts.push(makeBolt(FOE_POS.x, FOE_POS.y, 410, 680, rgb));
-  bolts.push(makeBolt(FOE_POS.x + 28, FOE_POS.y - 16, 460, 720, rgb));
-  ripples.push({ x: 430, y: 690, r: 16, maxR: 160, life: 0.45, max: 0.45, rgb });
-  pushCallout({ x: 450, y: 620, vy: 52, text: `-${counter}`, color: '#ff6e5a', size: 38, style: 'burst', life: 1.15, max: 1.15 });
+  bolts.push(makeBolt(FOE_POS.x, FOE_POS.y, HERO_HIT.x - 20, HERO_HIT.y, rgb));
+  bolts.push(makeBolt(FOE_POS.x + 28, FOE_POS.y - 16, HERO_HIT.x + 30, HERO_HIT.y + 40, rgb));
+  ripples.push({ x: HERO_HIT.x, y: HERO_HIT.y + 10, r: 16, maxR: 160, life: 0.45, max: 0.45, rgb });
+  pushCallout({ x: HERO_HIT.x + 20, y: HERO_HIT.y - 60, vy: 52, text: `-${counter}`, color: '#ff6e5a', size: 38, style: 'burst', life: 1.15, max: 1.15 });
   shake = 16;
 }
 
@@ -264,7 +282,7 @@ export function ringPointAtAngle(ring: number, angle: number): Pt {
   if (isStackedBattle()) {
     const radius = stackedRadius(ring);
     return {
-      x: RING_CX + Math.cos(angle) * radius,
+      x: stackedCenterX() + Math.cos(angle) * radius,
       y: stackedCenterY() + Math.sin(angle) * radius * stackedAspect(),
     };
   }
@@ -281,6 +299,10 @@ export function ringPointAtAngle(ring: number, angle: number): Pt {
   };
 }
 
+function stackedCenterX(): number {
+  return PREP_CENTER_X + (RING_CX - PREP_CENTER_X) * stackOverlap;
+}
+
 function stackedCenterY(): number {
   return PREP_CENTER_Y + (RING_CY + 12 - PREP_CENTER_Y) * stackOverlap;
 }
@@ -288,11 +310,12 @@ function stackedCenterY(): number {
 function stackedRadius(ring: number): number {
   const otherRings = Math.max(0, stackRingCount - 1);
   const radius = 115 - otherRings * 4.3 + ring * (28 - otherRings * 0.96);
-  return radius + (STACK_RADIUS - radius) * stackOverlap;
+  const scale = RING_SCALE + (PLAY_RING_SCALE - RING_SCALE) * stackOverlap;
+  return (radius + (STACK_RADIUS - radius) * stackOverlap) * scale;
 }
 
 function stackedAspect(): number {
-  return 1 + (RING_RATIO - 1) * stackOverlap;
+  return PREP_ASPECT + (RING_RATIO - PREP_ASPECT) * stackOverlap;
 }
 
 function blendOrbitColor(from: readonly number[], to: readonly number[], amount: number): string {
@@ -459,7 +482,7 @@ export function handleBeatVisual(beat: Beat, bctx?: BeatContext, onHeroCutIn?: (
           ripples.push({ x: rp.x, y: rp.y, r: 6, maxR: 54, life: 0.52, max: 0.52, rgb: '255,232,140' });
         }
         pushCallout({
-          x: RING_CX,
+          x: stackedCenterX(),
           y: stackedCenterY() - 10,
           vy: 28,
           text: `✦ 神念·周天坍缩 · ${SUITS[collapse.suit].name}纹 ${collapse.resonatedSlots.length} 眼齐鸣 (+${formatQi(collapse.bonusCharge)})`,
@@ -543,8 +566,8 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
   const foeWon = clash?.winner === 'foe';
   // 魔修同步向中央/主角发射魔气对波雷柱
   if (clash && clash.foePower > 0) {
-    const clashX = foeWon ? 440 : (RING_CX + FOE_POS.x) * 0.5;
-    const clashY = foeWon ? 680 : (RING_CY + FOE_POS.y) * 0.5 - 40;
+    const clashX = foeWon ? HERO_HIT.x + 10 : (RING_CX + FOE_POS.x) * 0.5;
+    const clashY = foeWon ? HERO_HIT.y : (RING_CY + FOE_POS.y) * 0.5 - 40;
     const foeBolts = foeWon ? 4 : 2;
     for (let i = 0; i < foeBolts; i++) {
       bolts.push(makeBolt(FOE_POS.x + (i - 1) * 24, FOE_POS.y, clashX + (Math.random() - 0.5) * 40, clashY + (Math.random() - 0.5) * 30, '255,74,88'));
@@ -555,7 +578,7 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
     if (clash && foeWon && clash.playerLoss > 0) {
       sfx.thunder();
       shake = 18;
-      pushCallout({ x: 460, y: 610, vy: 52, text: `对波受创 -${formatQi(clash.playerLoss)} 修为`, color: '#ff7060', size: 34, style: 'burst', life: 1.25, max: 1.25 });
+      pushCallout({ x: HERO_HIT.x + 30, y: HERO_HIT.y - 70, vy: 52, text: `对波受创 -${formatQi(clash.playerLoss)} 修为`, color: '#ff7060', size: 34, style: 'burst', life: 1.25, max: 1.25 });
     }
     return;
   }
@@ -624,7 +647,7 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
           rgb: i % 2 === 0 ? '255,154,84' : '255,224,118',
           trail: [],
         });
-        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 90, 16, FOE_POS.x + (Math.random() - 0.5) * 30, FOE_POS.y + 32, '255,214,108'));
+        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 90, SKY_Y, FOE_POS.x + (Math.random() - 0.5) * 30, FOE_POS.y + 32, '255,214,108'));
       }
     }
   });
@@ -638,11 +661,11 @@ export function fireBufferedSalvo(attacks: readonly BufferedAttack[], totalQi: n
     if (clash.winner === 'player') {
       pushCallout({ x: FOE_POS.x, y: FOE_POS.y - 90, vy: 58, text: `破魔吸修 -${formatQi(clash.foeLoss)}`, color: '#ffe694', size: 40, style: 'burst', life: 1.3, max: 1.3 });
       if (clash.playerGain > 0) {
-        pushCallout({ x: 430, y: 615, vy: 52, text: `+${formatQi(clash.playerGain)} 修为`, color: '#84ffe8', size: 34, style: 'sword', life: 1.3, max: 1.3 });
+        pushCallout({ x: HERO_HIT.x, y: HERO_HIT.y - 65, vy: 52, text: `+${formatQi(clash.playerGain)} 修为`, color: '#84ffe8', size: 34, style: 'sword', life: 1.3, max: 1.3 });
       }
     } else {
       pushCallout({ x: FOE_POS.x, y: FOE_POS.y - 86, vy: 48, text: `魔威压制 (${formatQi(clash.foePower)})`, color: '#ff8a78', size: 34, style: 'burst', life: 1.25, max: 1.25 });
-      pushCallout({ x: 440, y: 615, vy: 52, text: `-${formatQi(clash.playerLoss)} 修为`, color: '#ff6454', size: 38, style: 'burst', life: 1.3, max: 1.3 });
+      pushCallout({ x: HERO_HIT.x + 10, y: HERO_HIT.y - 65, vy: 52, text: `-${formatQi(clash.playerLoss)} 修为`, color: '#ff6454', size: 38, style: 'burst', life: 1.3, max: 1.3 });
     }
   } else {
     const label = attacks.length >= 2 ? `万法齐发 ×${attacks.length}` : attacks[0].kind === 'sword' ? '万剑归宗!' : '极境灵爆!';
@@ -719,7 +742,7 @@ export function firePlayerSalvo(
           rgb: highlights.powerTier === 'mythic' ? '255,226,112' : '255,148,78',
           trail: [],
         });
-        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 84, 14, FOE_POS.x + (Math.random() - 0.5) * 28, FOE_POS.y + 30, '255,214,108'));
+        bolts.push(makeBolt(FOE_POS.x + (Math.random() - 0.5) * 84, SKY_Y - 2, FOE_POS.x + (Math.random() - 0.5) * 28, FOE_POS.y + 30, '255,214,108'));
       }
     }
   });
@@ -734,7 +757,7 @@ export function firePlayerSalvo(
   ripples.push({ x: FOE_POS.x, y: FOE_POS.y, r: 18, maxR: 185 + tierBoost * 24, life: 0.5, max: 0.5, rgb: tierBoost >= 2 ? '255,226,120' : '118,255,232' });
   pushCallout({ x: FOE_POS.x, y: FOE_POS.y - 88, vy: 56, text: `-${formatQi(strike.foeLoss)} 修为`, color: '#ffe694', size: 38 + tierBoost * 4, style: 'burst', life: 1.2, max: 1.2 });
   if (strike.playerGain > 0) {
-    pushCallout({ x: 430, y: 610, vy: 50, text: `吸纳 +${formatQi(strike.playerGain)} 修为`, color: '#84ffe8', size: 32, style: 'sword', life: 1.2, max: 1.2 });
+    pushCallout({ x: HERO_HIT.x, y: HERO_HIT.y - 70, vy: 50, text: `吸纳 +${formatQi(strike.playerGain)} 修为`, color: '#84ffe8', size: 32, style: 'sword', life: 1.2, max: 1.2 });
   }
 }
 
@@ -742,12 +765,12 @@ export function firePlayerSalvo(
 export function fireFoeSalvo(foeSim: OpponentTurnSim, strike: FoeStrikeResult): void {
   const boltCount = Math.min(6, 2 + foeSim.attackCount + (foeSim.critCount > 0 ? 1 : 0));
   for (let i = 0; i < boltCount; i++) {
-    bolts.push(makeBolt(FOE_POS.x + (i - 1) * 24, FOE_POS.y, 430 + (Math.random() - 0.5) * 70, 680 + (Math.random() - 0.5) * 40, '255,74,88'));
+    bolts.push(makeBolt(FOE_POS.x + (i - 1) * 24, FOE_POS.y, HERO_HIT.x + (Math.random() - 0.5) * 70, HERO_HIT.y + (Math.random() - 0.5) * 40, '255,74,88'));
   }
-  ripples.push({ x: 430, y: 680, r: 16, maxR: 175, life: 0.48, max: 0.48, rgb: '255,78,88' });
+  ripples.push({ x: HERO_HIT.x, y: HERO_HIT.y, r: 16, maxR: 175, life: 0.48, max: 0.48, rgb: '255,78,88' });
   sfx.thunder();
   shake = Math.min(24, 12 + foeSim.attackCount * 3);
-  pushCallout({ x: 440, y: 605, vy: 50, text: `魔修出招 -${formatQi(strike.playerLoss)} 修为`, color: '#ff6e5e', size: 36, style: 'burst', life: 1.25, max: 1.25 });
+  pushCallout({ x: HERO_HIT.x + 10, y: HERO_HIT.y - 75, vy: 50, text: `魔修出招 -${formatQi(strike.playerLoss)} 修为`, color: '#ff6e5e', size: 36, style: 'burst', life: 1.25, max: 1.25 });
 }
 
 export function updateVisuals(dt: number): void {
@@ -840,7 +863,7 @@ function drawCondensedCore(c: CanvasRenderingContext2D): void {
   const rule = currentRule();
   if (!rule.coreName) return;
 
-  const cx = RING_CX;
+  const cx = isStackedBattle() ? stackedCenterX() : RING_CX;
   const cy = (isStackedBattle() ? stackedCenterY() : RING_CY - 8) + Math.sin(time * 2.0) * 3;
   const pulseBoost = 1 + corePulse * 0.36;
   const r = 34 * pulseBoost;
@@ -886,14 +909,14 @@ function drawCondensedCore(c: CanvasRenderingContext2D): void {
 
   c.shadowColor = 'rgba(0,0,0,0.95)';
   c.shadowBlur = 8;
-  c.font = '700 20px "Ma Shan Zheng", "Noto Serif SC", serif';
+  c.font = `700 ${fpx(20)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
   c.fillStyle = '#181004';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillText(rule.coreName, cx, cy + 1);
 
   c.textBaseline = 'alphabetic';
-  c.font = '700 11px "Noto Serif SC", serif';
+  c.font = `700 ${fpx(11)}px "Noto Serif SC", serif`;
   c.fillStyle = '#ffe8a8';
   c.fillText(`已凝 ${rule.lockedRings} 环 · 不可更改`, cx, cy + r + 14);
   c.restore();
@@ -959,7 +982,7 @@ function drawFloatingStarRings(c: CanvasRenderingContext2D): void {
 
     const runeCount = 18 + localIdx * 6;
     const dir = localIdx % 2 === 0 ? 1 : -1;
-    c.font = '700 12px "Noto Serif SC", serif';
+    c.font = `700 ${fpx(12)}px "Noto Serif SC", serif`;
     c.fillStyle = `rgba(${rgb}, 0.56)`;
     c.textAlign = 'center';
     for (let k = 0; k < runeCount; k++) {
@@ -990,7 +1013,7 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
     c.shadowBlur = 10 + heat * 19;
     c.lineWidth = 4 + heat * 13;
     c.beginPath();
-    c.ellipse(RING_CX, stackedCenterY(), mainRadius, mainRadius * stackedAspect(), 0, 0, Math.PI * 2);
+    c.ellipse(stackedCenterX(), stackedCenterY(), mainRadius, mainRadius * stackedAspect(), 0, 0, Math.PI * 2);
     c.stroke();
     c.restore();
   }
@@ -1004,14 +1027,14 @@ function drawStackedRing(c: CanvasRenderingContext2D, ring: number, opacity: num
     c.strokeStyle = stroke;
     c.lineWidth = width;
     c.beginPath();
-    c.ellipse(RING_CX, stackedCenterY(), radius, radius * stackedAspect(), 0, 0, Math.PI * 2);
+    c.ellipse(stackedCenterX(), stackedCenterY(), radius, radius * stackedAspect(), 0, 0, Math.PI * 2);
     c.stroke();
   }
   if (ornament) {
     c.fillStyle = heat ? `rgba(${hot}, 0.8)` : '#afc1a9';
     for (let i = 0; i < 54; i++) {
       const a = (i / 54) * Math.PI * 2;
-      c.fillRect(RING_CX + Math.cos(a) * (mainRadius + 16), stackedCenterY() + Math.sin(a) * (mainRadius + 17) * stackedAspect(), 1.4, 1.4);
+      c.fillRect(stackedCenterX() + Math.cos(a) * (mainRadius + 16), stackedCenterY() + Math.sin(a) * (mainRadius + 17) * stackedAspect(), 1.4, 1.4);
     }
   }
   c.restore();
@@ -1199,7 +1222,7 @@ function drawStackedEyeSymbol(
       c.stroke();
       c.shadowBlur = 0;
       c.fillStyle = '#09151c';
-      c.font = '700 8px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif';
+      c.font = `700 ${fpx(8)}px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillText(String(rune?.ringEffect?.kind === 'gather' ? rune.ringEffect.amount : ''), 0, 0.5);
@@ -1289,7 +1312,7 @@ function drawStackedEyeSymbol(
   if (focused && !isGather && rune?.ringEffect) {
     c.shadowBlur = 0;
     c.fillStyle = '#eefaf6';
-    c.font = '700 11px "Noto Serif SC", sans-serif';
+    c.font = `700 ${fpx(11)}px "Noto Serif SC", sans-serif`;
     c.textAlign = 'center';
     c.textBaseline = 'top';
     c.fillText(stackedRuneLabel(rune.ringEffect), 0, r + 5);
@@ -1316,18 +1339,19 @@ function drawHoveredEyeTooltip(c: CanvasRenderingContext2D): void {
   const line3 = mut ? `✦ 阴阳逆变「${MUTATED_LABELS[mut].name}」：${MUTATED_LABELS[mut].desc}` : '';
 
   c.save();
-  c.font = '700 13px "Noto Serif SC", sans-serif';
+  c.font = `700 ${fpx(13)}px "Noto Serif SC", sans-serif`;
   const w1 = c.measureText(line1).width;
-  c.font = '600 12px sans-serif';
+  c.font = `600 ${fpx(12)}px sans-serif`;
   const w2 = c.measureText(line2).width;
   const w3 = line3 ? c.measureText(line3).width : 0;
-  const boxW = Math.max(w1, w2, w3) + 26;
-  const boxH = line3 ? 72 : 52;
+  const boxW = Math.max(w1, w2, w3) + 26 * FONT_SCALE;
+  const boxH = (line3 ? 72 : 52) * FONT_SCALE;
 
   let bx = p.x + 22;
   let by = p.y - boxH - 12;
   if (bx + boxW > STAGE_W - 24) bx = p.x - boxW - 22;
-  if (by < 110) by = p.y + 22;
+  if (bx < 8) bx = Math.max(8, Math.min(STAGE_W - boxW - 8, p.x - boxW / 2));
+  if (by < SCENE_TOP) by = p.y + 22;
 
   c.fillStyle = 'rgba(8, 19, 26, 0.94)';
   c.strokeStyle = mut ? '#e0aaff' : suit.color;
@@ -1342,17 +1366,17 @@ function drawHoveredEyeTooltip(c: CanvasRenderingContext2D): void {
 
   c.textAlign = 'left';
   c.textBaseline = 'top';
-  c.font = '700 13px "Noto Serif SC", sans-serif';
+  c.font = `700 ${fpx(13)}px "Noto Serif SC", sans-serif`;
   c.fillStyle = suit.color;
-  c.fillText(line1, bx + 13, by + 10);
+  c.fillText(line1, bx + 13, by + 10 * FONT_SCALE);
 
-  c.font = '600 12px sans-serif';
+  c.font = `600 ${fpx(12)}px sans-serif`;
   c.fillStyle = '#e5f6f1';
-  c.fillText(line2, bx + 13, by + 30);
+  c.fillText(line2, bx + 13, by + 30 * FONT_SCALE);
 
   if (line3) {
     c.fillStyle = '#f0c8ff';
-    c.fillText(line3, bx + 13, by + 49);
+    c.fillText(line3, bx + 13, by + 49 * FONT_SCALE);
   }
   c.restore();
 }
@@ -1369,7 +1393,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
   if (st.stacked) {
     c.save();
     c.fillStyle = '#c9e1d6';
-    c.font = '700 12px "Noto Serif SC", serif';
+    c.font = `700 ${fpx(12)}px "Noto Serif SC", serif`;
     c.textAlign = 'center';
     c.fillText(String(slot + 1), 0, 29);
     c.restore();
@@ -1571,7 +1595,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
 
   c.save();
   c.textAlign = 'center';
-  c.font = '700 11px "Noto Serif SC", serif';
+  c.font = `700 ${fpx(11)}px "Noto Serif SC", serif`;
   c.fillStyle = dimmed ? '#7e9698' : hex;
   c.fillText(node.ringEffect ? stackedRuneLabel(node.ringEffect) : `${shortName(node)}${ROMAN[node.level] ?? ''}`, 0, 14);
   if (node.suit) {
@@ -1584,7 +1608,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
     c.lineWidth = 1;
     c.stroke();
     c.fillStyle = suit.color;
-    c.font = '700 15px "Segoe UI Symbol", serif';
+    c.font = `700 ${fpx(15)}px "Segoe UI Symbol", serif`;
     c.textBaseline = 'middle';
     c.fillText(suit.mark, 20, -39);
     c.textBaseline = 'alphabetic';
@@ -1599,7 +1623,7 @@ function drawStarNode(c: CanvasRenderingContext2D, ring: number, slot: number, n
       c.strokeStyle = '#ffe8a3';
       c.lineWidth = 1.5;
       c.stroke();
-      c.font = '900 11px "Noto Serif SC", serif';
+      c.font = `900 ${fpx(11)}px "Noto Serif SC", serif`;
       c.fillStyle = '#ffffff';
       c.textBaseline = 'middle';
       c.fillText(`×${sc.count}`, 20, cy - 15.5);
@@ -1642,14 +1666,14 @@ function drawBufferedSeals(c: CanvasRenderingContext2D): void {
     c.arc(x, y, 12, 0, Math.PI * 2);
     c.stroke();
 
-    c.font = '700 13px "Ma Shan Zheng", "Noto Serif SC", serif';
+    c.font = `700 ${fpx(13)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
     c.fillStyle = '#07141a';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(isSword ? '剑' : '雷', x, y + 0.5);
   }
   if (list.length > 0) {
-    c.font = '700 13px "Noto Serif SC", serif';
+    c.font = `700 ${fpx(13)}px "Noto Serif SC", serif`;
     c.fillStyle = '#ffe8a3';
     c.textAlign = 'center';
     c.textBaseline = 'alphabetic';
@@ -1875,19 +1899,28 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
 
     c.save();
     c.globalAlpha = a;
-    c.translate(item.x, item.y);
+    let drawX = item.x;
+    let drawY = item.y;
+    if (LAYOUT_MODE === 'portrait') {
+      // 竖屏视野窄：飘字按实际宽高夹回场景内，避免贴边被裁或顶到上方提示条
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      const half = (c.measureText(item.text).width * pop) / 2 + 10;
+      drawX = Math.max(half, Math.min(STAGE_W - half, item.x));
+      drawY = Math.max(SCENE_TOP + fpx(item.size) * pop * 0.8, Math.min(STAGE_H - 20, item.y));
+    }
+    c.translate(drawX, drawY);
     c.scale(pop, pop);
     c.textAlign = 'center';
 
     if (item.style === 'split') {
-      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.strokeStyle = 'rgba(10,32,42,0.92)';
       c.lineWidth = 4;
       c.strokeText(item.text, 0, 0);
       c.fillStyle = '#92f8ff';
       c.fillText(item.text, 0, 0);
     } else if (item.style === 'jump') {
-      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.strokeStyle = '#ff9d1c';
       c.lineWidth = 4;
       c.shadowColor = '#ffe47c';
@@ -1895,7 +1928,7 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
       c.fillStyle = '#fff9d6';
       c.fillText(item.text, 0, 0);
     } else if (item.style === 'crit' || item.style === 'burst') {
-      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.strokeStyle = '#a81c08';
       c.lineWidth = 4.5;
       c.shadowColor = '#ff7238';
@@ -1909,12 +1942,12 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
       c.moveTo(-46, -6);
       c.lineTo(46, -12);
       c.stroke();
-      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.shadowColor = '#56ffe0';
       c.fillStyle = '#e6fffb';
       c.fillText(item.text, 0, 0);
     } else if (item.style === 'reverse') {
-      c.font = `900 ${item.size}px "Ma Shan Zheng", "Noto Serif SC", serif`;
+      c.font = `900 ${fpx(item.size)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.strokeStyle = '#4a1b7a';
       c.lineWidth = 3.5;
       c.shadowColor = '#c88cff';
@@ -1922,7 +1955,7 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
       c.fillStyle = '#f2dcff';
       c.fillText(item.text, 0, 0);
     } else {
-      c.font = '500 20px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif';
+      c.font = `500 ${fpx(20)}px "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif`;
       c.strokeStyle = 'rgba(4,10,14,0.9)';
       c.lineWidth = 2.2;
       c.strokeText(item.text, 0, 0);
@@ -1933,6 +1966,51 @@ function drawCallouts(c: CanvasRenderingContext2D): void {
   }
 }
 
+/** 主角后肩图层（横屏位于最前景；竖屏放到阵盘之后，让法阵浮在主角身前且阵眼不被遮挡） */
+function drawHeroLayer(c: CanvasRenderingContext2D): void {
+  // 独立主角图层（从原演武巨殿底图精抠出的后肩主角 hero_ots.webp，配合无主角底图零重叠）
+  if (heroImg.complete && heroImg.naturalWidth > 0) {
+    const breath = 1 + Math.sin(time * 1.6) * 0.006;
+    const hd = HERO_DRAW;
+    const pivotX = hd.pivotX;
+    const pivotY = hd.pivotY;
+    c.save();
+    if (heroCastGlow > 0.05) {
+      const glowRgb = heroCastTier >= 2 ? '255,222,126' : '112,252,226';
+      const hg = c.createRadialGradient(hd.glowX, hd.glowY, 24, hd.glowX, hd.glowY, hd.glowR);
+      hg.addColorStop(0, `rgba(${glowRgb}, ${(heroCastGlow * 0.52).toFixed(2)})`);
+      hg.addColorStop(1, `rgba(${glowRgb}, 0)`);
+      c.fillStyle = hg;
+      c.beginPath();
+      c.arc(hd.glowX, hd.glowY, hd.glowR, 0, Math.PI * 2);
+      c.fill();
+      if (heroCastTier === 3) {
+        c.filter = `brightness(${(1 + heroCastGlow * 1.15).toFixed(2)})`;
+      }
+    }
+    c.translate(pivotX, pivotY);
+    c.scale(breath, breath);
+    c.translate(-pivotX, -pivotY);
+    // 裁切矩形按 1600×900 设计稿给出，按素材实际分辨率换算，换高清/压缩素材都不会错位
+    const ks = heroImg.naturalWidth / 1600;
+    c.drawImage(heroImg, hd.sx * ks, hd.sy * ks, hd.sw * ks, hd.sh * ks, hd.dx, hd.dy, hd.dw, hd.dh);
+    c.restore();
+  }
+}
+
+/** 场景底图：横屏原样铺满；竖屏按 cover 等比裁切，避免 16:9 底图被拉伸变形 */
+function drawBackdrop(c: CanvasRenderingContext2D, img: HTMLImageElement): void {
+  if (LAYOUT_MODE !== 'portrait') {
+    c.drawImage(img, 0, 0, STAGE_W, STAGE_H);
+    return;
+  }
+  const k = Math.max(STAGE_W / img.naturalWidth, STAGE_H / img.naturalHeight);
+  const dw = img.naturalWidth * k;
+  const dh = img.naturalHeight * k;
+  // 横向偏左取景（底图多以左侧为主角站位），纵向居中
+  c.drawImage(img, (STAGE_W - dw) * 0.42, (STAGE_H - dh) / 2, dw, dh);
+}
+
 export function render(): void {
   if (!ctx) return;
   const c = ctx;
@@ -1940,12 +2018,16 @@ export function render(): void {
   const rule = currentRule();
   const retreat = !!st.stacked && (st.runStatus === 'REWARD' || st.runStatus === 'ASCENDED');
 
+  reseedMotesIfLayoutChanged();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, c.canvas.width, c.canvas.height);
   c.save();
-  c.clearRect(0, 0, STAGE_W, STAGE_H);
+  // 竖屏：世界坐标整体放大绘制到 1080×H 画布
+  if (WORLD_SCALE !== 1) c.scale(WORLD_SCALE, WORLD_SCALE);
   if (!retreat && shake > 0.2) c.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
 
-  const cx = STAGE_W * 0.5;
-  const cy = STAGE_H * 0.56;
+  const cx = ZOOM_PIVOT.x;
+  const cy = ZOOM_PIVOT.y;
   c.translate(cx + st.camera.panX, cy);
   c.scale(st.camera.zoom, st.camera.zoom);
   c.translate(-cx, -cy);
@@ -1956,22 +2038,23 @@ export function render(): void {
     c.fillRect(0, 0, STAGE_W, STAGE_H);
   }
   if (background.complete && background.naturalWidth > 0) {
-    c.drawImage(background, 0, 0, STAGE_W, STAGE_H);
+    drawBackdrop(c, background);
   }
   c.fillStyle = retreat ? 'rgba(8, 28, 33, 0.36)' : 'rgba(10, 18, 24, 0.22)';
   c.fillRect(0, 0, STAGE_W, STAGE_H);
 
   const foeImg = foeImgs[rule.foeArt];
   if (!retreat && foeImg && foeImg.complete && foeImg.naturalWidth > 0) {
-    const fw = foeImg.naturalWidth * 0.4;
-    const fh = foeImg.naturalHeight * 0.4;
-    const aura = c.createRadialGradient(FOE_POS.x, FOE_POS.y, 12, FOE_POS.x, FOE_POS.y, 118);
+    const fw = foeImg.naturalWidth * FOE_SCALE;
+    const fh = foeImg.naturalHeight * FOE_SCALE;
+    const auraR = 118 * (FOE_SCALE / 0.4);
+    const aura = c.createRadialGradient(FOE_POS.x, FOE_POS.y, 12, FOE_POS.x, FOE_POS.y, auraR);
     aura.addColorStop(0, 'rgba(215, 28, 38, 0.48)');
     aura.addColorStop(0.6, 'rgba(130, 12, 24, 0.22)');
     aura.addColorStop(1, 'rgba(130, 12, 24, 0)');
     c.fillStyle = aura;
     c.beginPath();
-    c.arc(FOE_POS.x, FOE_POS.y, 118, 0, Math.PI * 2);
+    c.arc(FOE_POS.x, FOE_POS.y, auraR, 0, Math.PI * 2);
     c.fill();
 
     c.save();
@@ -1989,18 +2072,21 @@ export function render(): void {
       c.lineWidth = 3;
       c.setLineDash([12, 8]);
       c.beginPath();
-      c.ellipse(0, 0, 96 * pulse, 34 * pulse, 0, 0, Math.PI * 2);
+      const ringK = FOE_SCALE / 0.4;
+      c.ellipse(0, 0, 96 * pulse * ringK, 34 * pulse * ringK, 0, 0, Math.PI * 2);
       c.stroke();
       c.setLineDash([]);
-      c.font = '700 18px "Ma Shan Zheng", "Noto Serif SC", serif';
+      c.font = `700 ${fpx(18)}px "Ma Shan Zheng", "Noto Serif SC", serif`;
       c.fillStyle = '#ffaba0';
       c.textAlign = 'center';
       c.shadowColor = 'rgba(0,0,0,0.95)';
       c.shadowBlur = 10;
-      c.fillText(`魔威蓄势 ${formatQi(st.playback.foeShownPower)}`, 0, -96);
+      c.fillText(`魔威蓄势 ${formatQi(st.playback.foeShownPower)}`, 0, -96 * (FOE_SCALE / 0.4) - 8);
       c.restore();
     }
   }
+
+  if (LAYOUT_MODE === 'portrait' && !retreat) drawHeroLayer(c);
 
   // 法阵从主角身前升起/展开动效（仅运转瞬间播放 0.38s）
   const riseActive = !retreat && riseTimer > 0;
@@ -2180,31 +2266,7 @@ export function render(): void {
     c.restore();
   }
 
-  // 独立主角图层（从原演武巨殿底图精抠出的后肩主角 hero_ots.webp，配合无主角底图零重叠）
-  if (heroImg.complete && heroImg.naturalWidth > 0) {
-    const breath = 1 + Math.sin(time * 1.6) * 0.006;
-    const pivotX = 340;
-    const pivotY = STAGE_H;
-    c.save();
-    if (heroCastGlow > 0.05) {
-      const glowRgb = heroCastTier >= 2 ? '255,222,126' : '112,252,226';
-      const hg = c.createRadialGradient(360, 620, 24, 360, 620, 240);
-      hg.addColorStop(0, `rgba(${glowRgb}, ${(heroCastGlow * 0.52).toFixed(2)})`);
-      hg.addColorStop(1, `rgba(${glowRgb}, 0)`);
-      c.fillStyle = hg;
-      c.beginPath();
-      c.arc(360, 620, 240, 0, Math.PI * 2);
-      c.fill();
-      if (heroCastTier === 3) {
-        c.filter = `brightness(${(1 + heroCastGlow * 1.15).toFixed(2)})`;
-      }
-    }
-    c.translate(pivotX, pivotY);
-    c.scale(breath, breath);
-    c.translate(-pivotX, -pivotY);
-    c.drawImage(heroImg, 0, 0, STAGE_W, STAGE_H);
-    c.restore();
-  }
+  if (LAYOUT_MODE !== 'portrait') drawHeroLayer(c);
 
   drawCallouts(c);
   if (screenFlash > 0.02) {

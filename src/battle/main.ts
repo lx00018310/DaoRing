@@ -31,10 +31,14 @@ import {
 } from './hud';
 import { bindCanvasInput, setZoom } from './input';
 import {
-  STAGE_H, STAGE_W, clearVisualEffects, fireFoeSalvo, firePlayerSalvo, getEffectiveDt, handleBeatVisual,
+  clearVisualEffects, fireFoeSalvo, firePlayerSalvo, getEffectiveDt, handleBeatVisual,
   initRenderer, render, sparkEmptyConduit, triggerFormationRise, updateVisuals,
 } from './render';
 import { sfx } from './sfx';
+import {
+  LAYOUT_MODE, PORTRAIT_DETAILS_H, PORTRAIT_DOCK_H, PORTRAIT_HUD_H, VIEW_H, VIEW_W,
+  applyLayout, detectLayoutMode, portraitViewHeight,
+} from './layout';
 import { stackedInitialPower } from './stackedRings';
 import {
   applyTripleFusion, fleeAndRerollOpponent, getBattleState, jumpToStageState, quickFillActiveRing, startNewRunState,
@@ -51,12 +55,37 @@ const stageEl = $('stage');
 const canvas = $<HTMLCanvasElement>('cv');
 const jumpSelect = $<HTMLSelectElement>('jump-stage');
 
+function viewportSize(): { w: number; h: number } {
+  const vv = window.visualViewport;
+  return { w: vv?.width ?? window.innerWidth, h: vv?.height ?? window.innerHeight };
+}
+
+/** 横屏沿用 1600×900；竖屏切换为 1080×(1920~2400) 纵向布局，旋转屏幕时实时重排 */
 function fitStage(): void {
-  const s = Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H);
+  const { w, h } = viewportSize();
+  const mode = detectLayoutMode(w, h);
+  const viewH = mode === 'portrait' ? portraitViewHeight(w, h) : 900;
+  if (mode !== LAYOUT_MODE || (mode === 'portrait' && viewH !== VIEW_H)) {
+    applyLayout(mode, viewH);
+    stageEl.classList.toggle('portrait', mode === 'portrait');
+    stageEl.style.width = `${VIEW_W}px`;
+    stageEl.style.height = `${VIEW_H}px`;
+    stageEl.style.setProperty('--hud-h', `${PORTRAIT_HUD_H}px`);
+    stageEl.style.setProperty('--dock-h', `${PORTRAIT_DOCK_H}px`);
+    stageEl.style.setProperty('--details-h', `${PORTRAIT_DETAILS_H}px`);
+    stageEl.style.setProperty('--stage-h', `${VIEW_H}px`);
+    canvas.width = VIEW_W;
+    canvas.height = VIEW_H;
+    document.documentElement.classList.toggle('is-portrait', mode === 'portrait');
+  }
+  const s = Math.min(w / VIEW_W, h / VIEW_H);
   stageEl.style.transform = `translate(-50%, -50%) scale(${s.toFixed(4)})`;
+  stageEl.style.setProperty('--ui-scale', s.toFixed(4));
 }
 fitStage();
 window.addEventListener('resize', fitStage);
+window.addEventListener('orientationchange', () => window.setTimeout(fitStage, 120));
+window.visualViewport?.addEventListener('resize', fitStage);
 initRenderer(canvas);
 
 function startNewRun(): void {

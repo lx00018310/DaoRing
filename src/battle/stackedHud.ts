@@ -231,6 +231,8 @@ export function renderStackedControls(
     button.onclick = () => {
       if (!selectStackedArt(art)) return;
       onSelect();
+      // 触屏没有悬停：点选后把该道法说明留在说明栏，手机上也能看清每张牌的效果
+      description.textContent = `[${art.tag}] ${art.name}：${art.desc}`;
     };
     button.setAttribute('aria-pressed', String(slotNum > 0));
     return button;

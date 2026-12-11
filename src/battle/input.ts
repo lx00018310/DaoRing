@@ -3,6 +3,7 @@
 // ============================================================
 import { CATEGORY_HEX, CATEGORY_RGB, describeBattleDao } from './daoVisual';
 import { STAGE_H, STAGE_W, slotPos, spawnPlaceRipple } from './render';
+import { HIT_SCALE, LAYOUT_MODE, ZOOM_PIVOT } from './layout';
 import { sfx } from './sfx';
 import {
   currentRule,
@@ -30,8 +31,8 @@ export interface InputCallbacks {
 
 export function stageToWorld(sx: number, sy: number): Pt {
   const cam = getBattleState().camera;
-  const cx = STAGE_W * 0.5;
-  const cy = STAGE_H * 0.56;
+  const cx = ZOOM_PIVOT.x;
+  const cy = ZOOM_PIVOT.y;
   return { x: (sx - cx - cam.panX) / cam.zoom + cx, y: (sy - cy) / cam.zoom + cy };
 }
 
@@ -48,7 +49,7 @@ export function hitTest(sx: number, sy: number): SlotRef | null {
       const condensed = stacked && r !== stacked.layer;
       const iconOffset = stacked ? 0 : 16;
       const d = Math.hypot(wp.x - p.x, wp.y - (p.y - iconOffset));
-      const radius = stacked ? (condensed ? 11 : 20) : 25;
+      const radius = (stacked ? (condensed ? 11 : 20) : 25) * HIT_SCALE;
       if (d <= radius && (!best || d < best.dist)) best = { ref: { ring: r, slot: s }, dist: d };
     }
   }
@@ -142,13 +143,46 @@ export function bindCanvasInput(canvas: HTMLCanvasElement, cb: InputCallbacks): 
     { passive: false },
   );
 
+  // ---------------- 触屏：上下滑动切换叠阵层（替代桌面鼠标滚轮） ----------------
+  let touchStartY = 0;
+  let touchStartX = 0;
+  let touchStartT = 0;
+  let suppressClickUntil = 0;
+  canvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    touchStartT = e.timeStamp;
+  }, { passive: true });
+  canvas.addEventListener('touchend', (e) => {
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dy = t.clientY - touchStartY;
+    const dx = t.clientX - touchStartX;
+    const rect = canvas.getBoundingClientRect();
+    const minSwipe = Math.max(28, rect.height * 0.035);
+    if (Math.abs(dy) < minSwipe || Math.abs(dy) < Math.abs(dx) * 1.2 || e.timeStamp - touchStartT > 700) return;
+    const state = getBattleState();
+    if (!state.stacked || state.playback || state.runStatus !== 'PLAYING') return;
+    // 上滑 → 外层（层号 +1），下滑 → 内层
+    const layer = state.stacked.layer + (dy < 0 ? 1 : -1);
+    suppressClickUntil = e.timeStamp + 450;
+    if (setStackedLayer(layer)) {
+      sfx.chime(1);
+      cb.onRenderHand();
+      cb.onHint(`正在查看第 ${layer + 1} 层 · 点按阵眼查看道韵，上下滑动换层。`);
+    }
+  }, { passive: true });
+
   canvas.addEventListener('click', (e) => {
     const st = getBattleState();
+    if (e.timeStamp < suppressClickUntil) return;
       if (dragMoved || st.playback || st.runStatus !== 'PLAYING') return;
     const p = toCanvas(e);
     const hit = hitTest(p.x, p.y);
     if (!hit) {
       setInspectedSlot(null);
+      if (LAYOUT_MODE === 'portrait') setHoveredSlot(null);
       return;
     }
     if (st.stacked) {

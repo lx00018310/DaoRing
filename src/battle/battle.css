@@ -1887,3 +1887,709 @@ html, body {
   opacity: 0;
   pointer-events: none;
 }
+
+
+/* ============================================================
+ * 竖屏手机版（1080 × 1920~2400 设计稿）
+ * main.ts 依据窗口长宽比自动给 #stage 加 .portrait，旋转屏幕实时切换；
+ * 横屏样式完全不受影响。舞台像素经整体缩放映射到手机屏幕，
+ * 因此这里的字号按「1080 宽设计稿」取值（正文 ≥ 22px，关键数字 ≥ 30px）。
+ * ============================================================ */
+html.is-portrait,
+html.is-portrait body {
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+#stage.portrait {
+  width: 1080px;
+  height: 1920px;
+  box-shadow: none;
+  --hud-h: 364px;
+  --dock-h: 688px;
+  --details-h: 196px;
+}
+#stage.portrait #cv {
+  width: 100%;
+  height: 100%;
+}
+#stage.portrait button,
+#stage.portrait select {
+  touch-action: manipulation;
+}
+
+/* ---------- 顶部：我方 / 魔修 双栏状态 + 道具条 + 工具栏 ---------- */
+#stage.portrait .hud-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--hud-h);
+  padding: 22px 24px 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 60px 46px 56px 56px 74px;
+  column-gap: 22px;
+  row-gap: 8px;
+  align-items: center;
+  background: linear-gradient(180deg, rgba(5, 12, 18, 0.97) 0%, rgba(5, 12, 18, 0.9) 80%, rgba(5, 12, 18, 0) 100%);
+  pointer-events: auto;
+}
+#stage.portrait .hud-top .panel {
+  display: contents;
+}
+#stage.portrait .title-row {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  gap: 10px;
+}
+#stage.portrait .title {
+  font-size: 38px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#stage.portrait .core-badge {
+  display: none;
+}
+#stage.portrait .qi-row {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  gap: 12px;
+  min-width: 0;
+}
+#stage.portrait .qi-lab {
+  font-size: 27px;
+  white-space: nowrap;
+}
+#stage.portrait .bar {
+  height: 20px;
+}
+#stage.portrait #qi-txt {
+  min-width: 0;
+  font-size: 36px;
+  font-weight: 700;
+}
+#stage.portrait .cost-chip {
+  font-size: 25px;
+  white-space: nowrap;
+}
+#stage.portrait .foe-head {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+  min-width: 0;
+  gap: 10px;
+  font-size: 32px;
+}
+#stage.portrait #foe-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#stage.portrait .th-pill {
+  flex: 0 0 auto;
+  font-size: 25px;
+  padding: 4px 14px;
+  white-space: nowrap;
+}
+#stage.portrait .score-panel > .bar.red {
+  grid-column: 2;
+  grid-row: 2;
+}
+#stage.portrait .cult-row {
+  grid-column: 1 / 3;
+  grid-row: 3;
+  margin: 0;
+  gap: 12px;
+  min-width: 0;
+}
+#stage.portrait .cult-lab {
+  flex: 0 0 auto;
+  font-size: 27px;
+}
+#stage.portrait .treasures-bar {
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 10px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+#stage.portrait .treasures-bar::-webkit-scrollbar,
+#stage.portrait .tool-row::-webkit-scrollbar {
+  display: none;
+}
+#stage.portrait .tr-chip {
+  flex: 0 0 auto;
+  font-size: 26px;
+  padding: 7px 16px;
+  white-space: nowrap;
+}
+#stage.portrait .relics-bar {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+#stage.portrait .relic-chip {
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+}
+#stage.portrait .foe-tr-row {
+  grid-column: 1 / 3;
+  grid-row: 4;
+  margin: 0;
+  min-width: 0;
+  justify-content: flex-start;
+}
+#stage.portrait .foe-ring-pill {
+  flex: 0 0 auto;
+  font-size: 25px;
+  padding: 7px 14px;
+}
+#stage.portrait #foe-treasures-bar {
+  flex: 1 1 auto;
+}
+#stage.portrait .foe-deck-kicker {
+  flex: 0 0 auto;
+  font-size: 25px;
+  white-space: nowrap;
+}
+#stage.portrait .foe-spectrum-chip {
+  font-size: 25px;
+  padding: 7px 14px;
+}
+#stage.portrait .tool-row {
+  grid-column: 1 / 3;
+  grid-row: 5;
+  margin: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 12px;
+  scrollbar-width: none;
+}
+#stage.portrait .cam-btn,
+#stage.portrait .stage-select {
+  flex: 0 0 auto;
+  height: 68px;
+  padding: 0 24px;
+  border-radius: 34px;
+  font-size: 28px;
+  white-space: nowrap;
+}
+#stage.portrait .score-row,
+#stage.portrait .sub-tip {
+  display: none;
+}
+
+/* ---------- 场景内浮层：提示条 / 实时蓄势 / 连击 / 吐司 ---------- */
+#stage.portrait #hint {
+  top: calc(var(--hud-h) + 4px);
+  bottom: auto;
+  left: 24px;
+  right: 24px;
+  transform: none;
+  max-width: none;
+  padding: 10px 24px;
+  border-radius: 22px;
+  font-size: 28px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#stage.portrait #toast {
+  top: 40%;
+  max-width: 980px;
+  width: max-content;
+  padding: 18px 34px;
+  border-radius: 28px;
+  font-size: 32px;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.4;
+}
+#stage.portrait .live-atk-hud {
+  top: calc(var(--hud-h) + 80px);
+  left: 20px;
+  right: auto;
+  width: 290px;
+  padding: 14px 20px;
+  border-radius: 22px;
+  transform: none;
+  text-align: left;
+}
+#stage.portrait:not(.in-playback) .live-atk-hud {
+  opacity: 0;
+}
+#stage.portrait .live-atk-hud {
+  transition: opacity 0.25s ease, border-color 0.2s, box-shadow 0.2s;
+}
+#stage.portrait .atk-kicker {
+  font-size: 26px;
+}
+#stage.portrait .atk-num {
+  font-size: 84px;
+}
+#stage.portrait .atk-formula {
+  font-size: 28px;
+}
+#stage.portrait .atk-sub {
+  font-size: 26px;
+}
+#stage.portrait .atk-tags {
+  justify-content: flex-start;
+  gap: 8px;
+}
+#stage.portrait .atk-tag {
+  font-size: 24px;
+  padding: 4px 12px;
+}
+#stage.portrait .combo-hud {
+  top: calc(var(--hud-h) + 80px);
+  right: 26px;
+}
+#stage.portrait .combo-num {
+  font-size: 56px;
+}
+#stage.portrait .combo-num.tier-2 {
+  font-size: 76px;
+}
+#stage.portrait .combo-num.tier-3 {
+  font-size: 96px;
+}
+#stage.portrait .combo-lab,
+#stage.portrait .combo-finisher {
+  font-size: 26px;
+}
+
+/* ---------- 阵层切换 + 五行图例 + 说明栏（贴在卡牌台上方） ---------- */
+#stage.portrait #stack-details {
+  left: 0;
+  right: 0;
+  bottom: var(--dock-h);
+  width: auto;
+  max-width: none;
+  height: var(--details-h);
+  padding: 0 16px 10px;
+  transform: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+#stage.portrait #stack-details > * {
+  pointer-events: auto;
+}
+#stage.portrait #stack-details[hidden] {
+  display: none;
+}
+#stage.portrait #ring-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#stage.portrait #ring-controls .cam-btn {
+  width: 72px;
+  height: 62px;
+  padding: 0;
+  border-radius: 16px;
+  font-size: 30px;
+  font-weight: 700;
+}
+#stage.portrait .suit-legend {
+  flex-basis: 100%;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0;
+  padding: 6px 16px;
+  border-radius: 12px;
+  font-size: 27px;
+}
+#stage.portrait .symbol-legend {
+  display: none;
+}
+#stage.portrait .collider-pill {
+  margin-left: 0;
+  font-size: 24px;
+  padding: 3px 14px;
+}
+#stage.portrait #ring-description {
+  max-width: 1048px;
+  margin: 0 auto;
+  padding: 6px 18px;
+  border-radius: 10px;
+  font-size: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#stage.portrait.in-playback #stack-details {
+  transform: translateY(calc(var(--dock-h) + var(--details-h)));
+}
+
+/* ---------- 底部卡牌台：先/后手双槽 + 卜卦 + 四张大卡 + 出招 ---------- */
+#stage.portrait #dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--dock-h);
+  max-width: none;
+  transform: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  border-radius: 30px 30px 0 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+}
+#stage.portrait.in-playback #dock {
+  transform: translateY(calc(100% + 40px));
+}
+#stage.portrait #hand {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  padding: 0;
+}
+#stage.portrait .dual-hand-wrap {
+  height: 100%;
+  gap: 14px;
+}
+#stage.portrait .slot-stage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr);
+  grid-template-rows: 136px 96px;
+  gap: 12px;
+}
+#stage.portrait .play-slot-box {
+  min-width: 0;
+  max-width: none;
+  padding: 12px 18px;
+  border-width: 2.5px;
+  border-radius: 18px;
+  gap: 6px;
+  overflow: hidden;
+}
+#stage.portrait .slot-head {
+  gap: 8px;
+  font-size: 26px;
+  white-space: nowrap;
+}
+#stage.portrait .slot-head small {
+  font-size: 22px;
+}
+#stage.portrait .slot-remove {
+  font-size: 32px;
+  line-height: 1;
+}
+#stage.portrait .slot-empty-tip {
+  font-size: 26px;
+}
+#stage.portrait .slot-card-main {
+  gap: 10px;
+  min-width: 0;
+}
+#stage.portrait .slot-card-main i {
+  flex: 0 0 auto;
+  font-size: 28px;
+}
+#stage.portrait .slot-card-main b {
+  font-size: 36px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#stage.portrait .role-badge {
+  padding: 2px 10px;
+  border-radius: 8px;
+  font-size: 24px;
+}
+#stage.portrait .swap-slot-btn {
+  width: auto;
+  border-radius: 18px;
+  font-size: 40px;
+}
+#stage.portrait .combo-brief-box {
+  grid-column: 1 / 4;
+  min-width: 0;
+  padding: 10px 20px;
+  border-radius: 18px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  gap: 6px 18px;
+}
+#stage.portrait .combo-brief-wait {
+  font-size: 26px;
+}
+#stage.portrait .combo-brief-top {
+  gap: 12px;
+}
+#stage.portrait .divination-btn {
+  align-self: center;
+  padding: 10px 22px;
+  border-radius: 14px;
+  font-size: 30px;
+}
+#stage.portrait .divination-btn small {
+  font-size: 22px;
+}
+#stage.portrait .hex-badge {
+  padding: 4px 14px;
+  border-radius: 10px;
+  font-size: 30px;
+}
+#stage.portrait .hex-used-tag {
+  margin-left: 0;
+  font-size: 22px;
+}
+#stage.portrait .combo-polarity-line {
+  gap: 8px;
+  font-size: 26px;
+}
+#stage.portrait .hand-split-tray {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+#stage.portrait .hand-zone,
+#stage.portrait .zone-cards {
+  display: contents;
+}
+#stage.portrait .zone-label,
+#stage.portrait .zone-empty {
+  display: none;
+}
+#stage.portrait .dao-card {
+  min-width: 0;
+  height: 100%;
+  padding: 14px 14px 12px;
+  border-radius: 18px;
+  border-width: 2px;
+  border-top-width: 7px;
+  gap: 8px;
+  overflow: hidden;
+}
+#stage.portrait .dao-card:not(:disabled):hover,
+#stage.portrait .dao-card:focus-visible {
+  transform: none;
+}
+#stage.portrait .dao-card:not(:disabled):active {
+  transform: scale(0.96);
+}
+#stage.portrait .dao-card-top {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+#stage.portrait .dao-card-suit {
+  font-size: 28px;
+}
+#stage.portrait .dao-card-subtag,
+#stage.portrait .apex-badge,
+#stage.portrait .mu-pill,
+#stage.portrait .slot-num-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 22px;
+}
+#stage.portrait .dao-card-name {
+  font-size: 34px;
+  line-height: 1.15;
+}
+#stage.portrait .dao-card-bottom {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 26px;
+}
+#stage.portrait .dao-card-atk .dao-card-val b,
+#stage.portrait .dao-card-def .dao-card-val b {
+  font-size: 38px;
+}
+#stage.portrait .run-orb {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 118px;
+  border-radius: 26px;
+  font-size: 64px;
+  letter-spacing: 0.3em;
+}
+#stage.portrait .run-orb:hover:not(:disabled) {
+  transform: none;
+}
+#stage.portrait .run-orb:not(:disabled):active {
+  transform: scale(0.97);
+}
+/* 旧版圆形道韵手牌（非叠阵模式）在竖屏放大到可点 */
+#stage.portrait #hand:not(.stack-hand) {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+#stage.portrait .orb-card {
+  width: 132px;
+  height: 140px;
+}
+#stage.portrait .orb-card .art-icon-wrap,
+#stage.portrait .orb-card .art-svg {
+  width: 76px;
+  height: 76px;
+}
+#stage.portrait .orb-card .lv,
+#stage.portrait .orb-card .nm {
+  font-size: 22px;
+}
+
+/* ---------- 退阵（过关结算）状态 ---------- */
+#stage.portrait.retreat .hud-top .score-panel,
+#stage.portrait.retreat #live-atk-hud,
+#stage.portrait.retreat #dock {
+  display: none;
+}
+#stage.portrait.retreat #stack-details {
+  bottom: 40px;
+}
+#stage.portrait.retreat #hint {
+  top: auto;
+  bottom: 260px;
+}
+
+/* ---------- 21:9 漫画特写：竖屏加高横幅、大字招式名 ---------- */
+#stage.portrait .cutin-band {
+  height: 640px;
+}
+#stage.portrait #cutin-img {
+  object-position: 58% 40%;
+}
+#stage.portrait .cutin-meta {
+  left: 44px;
+  right: 44px;
+  bottom: 44px;
+  gap: 10px;
+}
+#stage.portrait #cutin-foe {
+  font-size: 34px;
+}
+#stage.portrait #cutin-skill {
+  font-size: 104px;
+  line-height: 1.05;
+}
+
+/* ---------- 漫画多格高潮：竖屏改为纵向分镜 ---------- */
+#stage.portrait .manga-grid {
+  width: 1020px;
+  gap: 22px;
+  padding: 10px;
+  grid-template-columns: 1fr;
+}
+#stage.portrait .manga-grid.layout-1 {
+  height: 620px;
+}
+#stage.portrait .manga-grid.layout-2 {
+  height: 1040px;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+#stage.portrait .manga-grid.layout-3 {
+  height: 1380px;
+  grid-template-columns: 1fr;
+  grid-template-rows: repeat(3, 1fr);
+}
+#stage.portrait .manga-grid.layout-3 .m-panel:first-child {
+  grid-row: auto;
+}
+#stage.portrait .manga-grid.layout-4 {
+  height: 1300px;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+#stage.portrait .m-sfx {
+  top: 20px;
+  right: 30px;
+  font-size: 96px;
+}
+#stage.portrait .m-art-bg {
+  width: 360px;
+  height: 360px;
+}
+#stage.portrait .m-meta {
+  left: 36px;
+  right: 36px;
+  bottom: 30px;
+  gap: 8px;
+}
+#stage.portrait .m-kicker {
+  font-size: 26px;
+}
+#stage.portrait .m-skill {
+  font-size: 72px;
+}
+#stage.portrait .m-qi {
+  padding: 4px 18px;
+  font-size: 34px;
+}
+#stage.portrait .manga-center-seal {
+  padding: 22px 52px;
+}
+#stage.portrait .manga-center-seal .seal-title {
+  font-size: 76px;
+}
+#stage.portrait .manga-center-seal .seal-sub {
+  font-size: 36px;
+}
+
+/* ---------- 弹窗（过关秘匣 / 坊市 / 神识窥探 / 战报 / 成仙陨落）：整体放大 + 单列 + 可滚动 ---------- */
+#stage.portrait #modal {
+  padding: 40px 14px;
+}
+#stage.portrait .modal-card {
+  zoom: 2.25;
+  width: 460px;
+  max-height: calc((var(--stage-h, 1920px) - 120px) / 2.25);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 18px 18px 20px;
+  border-radius: 14px;
+}
+#stage.portrait .modal-card h2 {
+  font-size: 30px;
+}
+#stage.portrait .modal-head-row {
+  flex-wrap: wrap;
+}
+#stage.portrait .rew-grid,
+#stage.portrait .rew-grid.two-col,
+#stage.portrait .shop-grid {
+  grid-template-columns: 1fr;
+}
+#stage.portrait .loot-grid {
+  grid-template-columns: 1fr;
+}
+#stage.portrait .pack-dao-list {
+  grid-template-columns: repeat(4, 1fr);
+}
+#stage.portrait .spy-rings {
+  max-height: none;
+}
+#stage.portrait .spy-ring-row {
+  align-items: flex-start;
+}
+#stage.portrait .primary-btn {
+  padding: 13px 28px;
+  font-size: 16px;
+}
